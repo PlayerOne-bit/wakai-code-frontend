@@ -1,6 +1,12 @@
 // app/(tabs)/post.tsx
-import React, { useEffect, useState, useMemo ,useCallback } from 'react';
-import { View,Text, FlatList, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import React, { useEffect, useState, useMemo } from 'react';
+import { View, Text, Alert, ActivityIndicator, RefreshControl } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import Animated, { FadeIn, FadeInDown, FadeOutUp, LinearTransition, SlideInUp, ZoomIn } from 'react-native-reanimated';
+import PressableScale from '../../components/ui/PressableScale';
+import Skeleton from '../../components/ui/Skeleton';
+import { gradients, radius, shadow, staggerDelay } from '../../constants/theme';
+import { makeStyles, useTheme } from '../../context/ThemeContext';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../api/config';
 import PostCard from '../../components/Post/PostCard';
@@ -9,8 +15,9 @@ import CommentsModal from '../../components/Post/CommentsModal';
 import ProfileHeader from '../../components/Profile/ProfileHeader';
 import { useAuth } from '../../context/AuthContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router,useFocusEffect } from 'expo-router';
+import { router } from 'expo-router';
 import { useUpload } from '../../context/UploadContext';
+import { useOwnerProfile } from '../../hooks/useOwnerProfile';
 
 type Comment = {
   _id: string;
@@ -36,22 +43,36 @@ type SortOption = 'recent' | 'liked' | 'commented';
 type ListRow = { type: 'filter' } | ({ type: 'post' } & Post);
 
 export default function PostScreen() {
-  const { user } = useAuth();
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const { user, isOwner } = useAuth();
+  const { profile, uploading, pickAndUpload, reload: reloadProfile } = useOwnerProfile();
   const [posts, setPosts] = useState<Post[]>([]);
   const [sortBy, setSortBy] = useState<SortOption>('recent');
   const [category, setCategory] = useState('All');
   const [activePostId, setActivePostId] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const { pendingUploads, onUploadComplete } = useUpload();
 
   useEffect(() => {
+    // Initial load — previously the list stayed empty until an upload finished.
+    fetchPosts();
     const unsubscribe = onUploadComplete(() => fetchPosts());
     return unsubscribe;
   }, []);
 
   function fetchPosts() {
-    api.get('/api/posts')
+    return api.get('/api/posts')
       .then(res => setPosts(res.data))
-      .catch(err => console.error(err));
+      .catch(err => console.error(err))
+      .finally(() => setLoaded(true));
+  }
+
+  async function onRefresh() {
+    setRefreshing(true);
+    await Promise.all([fetchPosts(), reloadProfile()]);
+    setRefreshing(false);
   }
 
   async function handleLike(postId: string) {
@@ -140,32 +161,38 @@ const activePost = posts.find(p => p._id === activePostId);
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.container}>
         {pendingUploads.length > 0 && (
-        <View style={styles.uploadBanner}>
-          <ActivityIndicator size="small" color="#e0455f" />
-          <Text style={styles.uploadBannerText}>
-            Uploading media to {pendingUploads.length} post{pendingUploads.length > 1 ? 's' : ''}...
-          </Text>
-        </View>
-      )}
-        <FlatList
+          <Animated.View
+            entering={SlideInUp.springify().damping(16)}
+            exiting={FadeOutUp}
+            style={styles.uploadBanner}
+          >
+            <ActivityIndicator size="small" color={colors.accent} />
+            <Text style={styles.uploadBannerText}>
+              Uploading media to {pendingUploads.length} post{pendingUploads.length > 1 ? 's' : ''}...
+            </Text>
+          </Animated.View>
+        )}
+        <Animated.FlatList
           data={listData}
           keyExtractor={item => (item.type === 'filter' ? 'filter-bar' : item._id)}
+          itemLayoutAnimation={LinearTransition.springify().damping(18)}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
+          }
           ListHeaderComponent={
             <ProfileHeader
-              name="Wakai One"
-              handle="@levelorigin"
-              roles={['Game Developer', 'Software Developer']}
-              bio="I build worlds from scratch — rigging characters in Blender, scripting economies in Unity, and shipping apps on the side. Currently leveling up through STI while running Level Origin as an independent studio-of-one."
-              stats={[
-                { label: 'Projects Shipped', value: 5 },
-                { label: 'Years Building', value: 3 },
-                { label: 'Tools Mastered', value: 6 },
-              ]}
+              profile={profile}
+              editable={!!isOwner}
+              uploading={uploading}
               onDonate={() => {}}
+              onMessage={() => router.push('/chat')}
+              onEditProfile={() => router.push('/edit-profile')}
+              onChangeCover={() => pickAndUpload('cover')}
+              onChangeAvatar={() => pickAndUpload('avatar')}
             />
           }
           stickyHeaderIndices={[1]}
-          renderItem={({ item }) =>
+          renderItem={({ item, index }) =>
             item.type === 'filter' ? (
               <CategorySortBar
                 sortBy={sortBy}
@@ -174,21 +201,69 @@ const activePost = posts.find(p => p._id === activePostId);
                 setCategory={setCategory}
               />
             ) : (
-              <PostCard
-                post={item}
-                currentUserId={user?.id ?? ''}
-                onLikePress={() => handleLike(item._id)}
-                onCommentPress={() => setActivePostId(item._id)}
-                onDeletePress={() => handleDelete(item._id)}
-              />
+              <Animated.View
+                entering={FadeInDown.delay(staggerDelay(index - 1, 70, 5)).springify().damping(16)}
+              >
+                <PostCard
+                  post={item}
+                  currentUserId={user?.id ?? ''}
+                  onLikePress={() => handleLike(item._id)}
+                  onCommentPress={() => setActivePostId(item._id)}
+                  onDeletePress={isOwner ? () => handleDelete(item._id) : undefined}
+                />
+              </Animated.View>
             )
           }
-          contentContainerStyle={{ paddingBottom: 90 }}
+          ListFooterComponent={
+            !loaded ? (
+              <View style={styles.skeletonWrap}>
+                {[0, 1].map(i => (
+                  <View key={i} style={styles.skeletonCard}>
+                    <Skeleton style={{ width: '60%', height: 16 }} />
+                    <Skeleton style={{ width: '90%', height: 12, marginTop: 10 }} />
+                    <Skeleton style={{ width: '100%', height: 180, marginTop: 12 }} />
+                  </View>
+                ))}
+              </View>
+            ) : filteredPosts.length === 0 ? (
+              <Animated.View entering={FadeIn.delay(150)} style={styles.empty}>
+                <View style={styles.emptyIcon}>
+                  <Ionicons name="images-outline" size={28} color={colors.accent} />
+                </View>
+                <Text style={styles.emptyTitle}>
+                  {category === 'All' ? 'No posts yet' : `No ${category} posts`}
+                </Text>
+                <Text style={styles.emptyText}>
+                  {isOwner ? 'Tap + to share your first piece of work.' : 'New work will show up here.'}
+                </Text>
+              </Animated.View>
+            ) : undefined
+          }
+          contentContainerStyle={{ paddingBottom: 110 }}
         />
 
-        <TouchableOpacity style={styles.uploadButton} onPress={() => router.push('../upload')}>
-          <Ionicons name="add" size={28} color="#fff" />
-        </TouchableOpacity>
+        {isOwner && (
+        <Animated.View
+          entering={ZoomIn.delay(300).springify().damping(12)}
+          style={styles.uploadButtonWrap}
+        >
+          <PressableScale
+            haptic
+            scaleTo={0.9}
+            onPress={() => router.push('../upload')}
+            style={styles.uploadButtonShadow}
+          >
+            <LinearGradient
+              colors={gradients.accent}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.uploadButton}
+            >
+              <Ionicons name="add" size={30} color="#fff" />
+            </LinearGradient>
+          </PressableScale>
+        </Animated.View>
+        )}
         <CommentsModal
           visible={activePostId !== null}
           onClose={() => setActivePostId(null)}
@@ -200,29 +275,43 @@ const activePost = posts.find(p => p._id === activePostId);
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f5f5f5' },
-    uploadButton: {
-      position: 'absolute',
-      bottom: 20,
-      right: 20,
-      width: 56,
-      height: 56,
-      borderRadius: 28,
-      backgroundColor: '#111',
-      justifyContent: 'center',
-      alignItems: 'center',
-      shadowColor: '#000',
-      shadowOpacity: 0.2,
-      shadowRadius: 6,
-      elevation: 4,
-    },
-    uploadBanner: {
+const useStyles = makeStyles(colors => ({
+  container: { flex: 1, backgroundColor: colors.bg },
+  uploadButtonWrap: { position: 'absolute', bottom: 20, right: 20 },
+  uploadButtonShadow: { ...shadow.float, shadowColor: colors.accent, borderRadius: 30 },
+  uploadButton: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  uploadBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fdeef0',
-    paddingVertical: 8,
+    backgroundColor: colors.accentSoft,
+    paddingVertical: 10,
     paddingHorizontal: 16,
   },
-  uploadBannerText: { color: '#e0455f', fontSize: 12, marginLeft: 8 },
-});
+  uploadBannerText: { color: colors.accent, fontSize: 12, fontWeight: '600', marginLeft: 8 },
+  skeletonWrap: { paddingTop: 6 },
+  skeletonCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    padding: 14,
+    marginHorizontal: 12,
+    marginVertical: 6,
+  },
+  empty: { alignItems: 'center', marginTop: 40, paddingHorizontal: 32 },
+  emptyIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: colors.accentSoft,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  emptyTitle: { fontSize: 16, fontWeight: '700', color: colors.ink },
+  emptyText: { fontSize: 13, color: colors.muted, marginTop: 4, textAlign: 'center' },
+}));

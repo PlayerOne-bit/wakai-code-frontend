@@ -1,9 +1,20 @@
 // components/Post/CategorySortBar.tsx
 import React from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, ScrollView } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, { interpolateColor, useAnimatedStyle, useDerivedValue, withTiming } from 'react-native-reanimated';
+import PressableScale from '../ui/PressableScale';
+import { radius } from '../../constants/theme';
+import { makeStyles, useTheme } from '../../context/ThemeContext';
 
 type SortOption = 'recent' | 'liked' | 'commented';
-const SORT_OPTIONS: SortOption[] = ['recent', 'liked', 'commented'];
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+const SORT_OPTIONS: { key: SortOption; label: string; icon: IconName }[] = [
+  { key: 'recent', label: 'Recent', icon: 'time-outline' },
+  { key: 'liked', label: 'Most Liked', icon: 'heart-outline' },
+  { key: 'commented', label: 'Most Commented', icon: 'chatbubble-outline' },
+];
 const CATEGORIES = ['All', 'Design', 'Code', 'Art', 'Photography'];
 
 type Props = {
@@ -13,64 +24,92 @@ type Props = {
   setCategory: (c: string) => void;
 };
 
+// Chip whose background crossfades between idle and active colors.
+function Chip({
+  label,
+  active,
+  onPress,
+  icon,
+  activeColor,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+  icon?: IconName;
+  activeColor: string;
+}) {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const progress = useDerivedValue(() => withTiming(active ? 1 : 0, { duration: 220 }));
+  const bgStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(progress.value, [0, 1], [colors.surfaceMuted, activeColor]),
+  }));
+
+  return (
+    <PressableScale onPress={onPress} haptic scaleTo={0.92}>
+      <Animated.View style={[styles.chip, bgStyle]}>
+        {icon && (
+          <Ionicons
+            name={icon}
+            size={13}
+            color={active ? '#fff' : colors.inkSoft}
+            style={{ marginRight: 4 }}
+          />
+        )}
+        <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
+      </Animated.View>
+    </PressableScale>
+  );
+}
+
 export default function CategorySortBar({ sortBy, setSortBy, category, setCategory }: Props) {
+  const styles = useStyles();
+  const { colors } = useTheme();
   return (
     <View style={styles.container}>
-      <FlatList
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        data={SORT_OPTIONS}
-        keyExtractor={item => item}
-        contentContainerStyle={styles.chipRow}
-        renderItem={({ item }) => (
-          <TouchableOpacity
-            style={[styles.chip, sortBy === item && styles.chipActive]}
-            onPress={() => setSortBy(item)}
-          >
-            <Text style={[styles.chipText, sortBy === item && styles.chipTextActive]}>
-              {item === 'recent' ? 'Recent' : item === 'liked' ? 'Most Liked' : 'Most Commented'}
-            </Text>
-          </TouchableOpacity>
-        )}
-      />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        {SORT_OPTIONS.map(o => (
+          <Chip
+            key={o.key}
+            label={o.label}
+            icon={o.icon}
+            active={sortBy === o.key}
+            onPress={() => setSortBy(o.key)}
+            activeColor={colors.deep}
+          />
+        ))}
+      </ScrollView>
 
-      <FlatList
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        data={CATEGORIES}
-        keyExtractor={item => item}
-        contentContainerStyle={styles.chipRow}
-        renderItem={({ item }) => (
-          <TouchableOpacity
-            style={[styles.chip, category === item && styles.chipActive]}
-            onPress={() => setCategory(item)}
-          >
-            <Text style={[styles.chipText, category === item && styles.chipTextActive]}>
-              {item}
-            </Text>
-          </TouchableOpacity>
-        )}
-      />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        {CATEGORIES.map(c => (
+          <Chip
+            key={c}
+            label={c}
+            active={category === c}
+            onPress={() => setCategory(c)}
+            activeColor={colors.accent}
+          />
+        ))}
+      </ScrollView>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(colors => ({
   container: {
-    backgroundColor: '#fff', // solid — required so sticky bar doesn't show posts through it
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
-  },
-  chipRow: { paddingHorizontal: 12, paddingVertical: 4 },
-  chip: {
-    paddingHorizontal: 14,
+    backgroundColor: colors.surface, // solid — required so sticky bar doesn't show posts through it
     paddingVertical: 6,
-    borderRadius: 20,
-    backgroundColor: '#f0f0f0',
-    marginRight: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
   },
-  chipActive: { backgroundColor: '#111' },
-  chipText: { fontSize: 13, color: '#555' },
-  chipTextActive: { color: '#fff', fontWeight: '600' },
-});
+  chipRow: { paddingHorizontal: 12, paddingVertical: 4, gap: 8 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+  },
+  chipText: { fontSize: 13, color: colors.inkSoft, fontWeight: '500' },
+  chipTextActive: { color: '#fff', fontWeight: '700' },
+}));

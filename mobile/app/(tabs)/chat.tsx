@@ -1,92 +1,352 @@
-// app/(tabs)/chat.tsx
-import React, { useState } from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet } from 'react-native';
-import ChatListItem, { ChatThread } from '../../components/Chat/ChatListItem';
+// app/(tabs)/chat.tsx — owner inbox: pending requests + accepted conversations
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, Text, LayoutChangeEvent, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-const MOCK_THREADS: ChatThread[] = [
-  { id: '1', clientName: 'Alex Rivera', lastMessage: 'Hey, saw your portfolio — interested in a commission', timestamp: '', status: 'pending' },
-  { id: '2', clientName: 'Jordan Lee', lastMessage: 'Can we hop on a call this week?', timestamp: '', status: 'pending' },
-  { id: '3', clientName: 'Sam Park', lastMessage: 'Thanks for the update on the build!', timestamp: '2h ago', status: 'accepted' },
-  { id: '4', clientName: 'Casey Nguyen', lastMessage: 'Sent the reference images your way', timestamp: '1d ago', status: 'accepted' },
-];
+import { router, useFocusEffect } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeOutRight,
+  LinearTransition,
+  ZoomIn,
+  ZoomOut,
+  useAnimatedStyle,
+  withSpring,
+} from 'react-native-reanimated';
+import api from '../../api/config';
+import ChatListItem from '../../components/Chat/ChatListItem';
+import ClientChat from '../../components/Chat/ClientChat';
+import PressableScale from '../../components/ui/PressableScale';
+import Skeleton from '../../components/ui/Skeleton';
+import { useAuth } from '../../context/AuthContext';
+import { useSocket } from '../../context/SocketContext';
+import { makeStyles, useTheme } from '../../context/ThemeContext';
+import { radius, shadow, staggerDelay } from '../../constants/theme';
+import { ChatMessage, InboxThread, ThreadStatus } from '../../types/chat';
+import { ThreadAction, openThreadMenu, runThreadAction } from '../../lib/threadActions';
 
-type Tab = 'requests' | 'messages';
+type Tab = 'requests' | 'messages' | 'archived';
+const TABS: Tab[] = ['requests', 'messages', 'archived'];
+const TAB_LABEL: Record<Tab, string> = { requests: 'Requests', messages: 'Messages', archived: 'Archived' };
+const TAB_STATUSES: Record<Tab, ThreadStatus[]> = {
+  requests: ['pending'],
+  messages: ['accepted'],
+  archived: ['declined', 'closed', 'blocked'],
+};
+const EMPTY: Record<Tab, { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; text: string }> = {
+  requests: { icon: 'mail-open-outline', title: 'No pending requests', text: 'New client requests will show up here.' },
+  messages: { icon: 'chatbubbles-outline', title: 'No conversations yet', text: 'Accept a request to start chatting.' },
+  archived: { icon: 'archive-outline', title: 'Nothing archived', text: 'Declined, closed and blocked conversations land here. Long-press any of them for options.' },
+};
 
-export default function ChatScreen() {
-  const [threads, setThreads] = useState<ChatThread[]>(MOCK_THREADS);
+const byRecent = (a: InboxThread, b: InboxThread) =>
+  new Date(b.lastMessageAt ?? b.createdAt).getTime() -
+  new Date(a.lastMessageAt ?? a.createdAt).getTime();
+
+function OwnerInbox() {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const { user } = useAuth();
+  const { socket, connected } = useSocket();
+
+  const [threads, setThreads] = useState<InboxThread[] | null>(null);
+  const [error, setError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>('requests');
+  const [segmentWidth, setSegmentWidth] = useState(0);
 
-  const pendingCount = threads.filter(t => t.status === 'pending').length;
-  const visibleThreads = threads.filter(t =>
-    activeTab === 'requests' ? t.status === 'pending' : t.status === 'accepted'
+  const load = useCallback(async () => {
+    try {
+      const res = await api.get<InboxThread[]>('/api/threads');
+      setThreads(res.data.sort(byRecent));
+      setError('');
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Could not load your inbox.');
+      setThreads(prev => prev ?? []);
+    }
+  }, []);
+
+  // Refetch whenever the tab regains focus (e.g. back from a conversation,
+  // which marks its messages read on the server).
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
   );
 
-  function handleAccept(id: string) {
-    setThreads(prev =>
-      prev.map(t => (t.id === id ? { ...t, status: 'accepted', timestamp: 'Just now' } : t))
-    );
+  // Live updates
+  useEffect(() => {
+    if (!socket) return;
+
+    const onThread = (t: InboxThread) => {
+      setThreads(prev => {
+        const list = prev ?? [];
+        const existing = list.find(x => x._id === t._id);
+        const merged = { ...existing, ...t, unreadCount: t.unreadCount ?? existing?.unreadCount ?? 0 };
+        return [merged, ...list.filter(x => x._id !== t._id)].sort(byRecent);
+      });
+    };
+
+    const onMessage = (m: ChatMessage) => {
+      if (m.senderId === user?.id) return;
+      setThreads(prev =>
+        prev?.map(t =>
+          t.clientId === m.senderId ? { ...t, unreadCount: (t.unreadCount ?? 0) + 1 } : t
+        ) ?? prev
+      );
+    };
+
+    socket.on('thread_updated', onThread);
+    socket.on('receive_message', onMessage);
+    return () => {
+      socket.off('thread_updated', onThread);
+      socket.off('receive_message', onMessage);
+    };
+  }, [socket, user?.id]);
+
+  async function onRefresh() {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
   }
+
+  // Optimistically moves the row to its new tab; reverts if the server refuses.
+  async function act(thread: InboxThread, action: ThreadAction) {
+    const optimistic: Record<ThreadAction, ThreadStatus> = {
+      accept: 'accepted',
+      decline: 'declined',
+      close: 'closed',
+      reopen: 'accepted',
+      block: 'blocked',
+      unblock: 'closed',
+    };
+    const previous = thread.status;
+    setThreads(prev => prev?.map(t => (t._id === thread._id ? { ...t, status: optimistic[action] } : t)) ?? prev);
+    try {
+      const updated = await runThreadAction(thread._id, action);
+      setThreads(prev => prev?.map(t => (t._id === thread._id ? { ...t, ...updated } : t)) ?? prev);
+    } catch (err: any) {
+      setThreads(prev => prev?.map(t => (t._id === thread._id ? { ...t, status: previous } : t)) ?? prev);
+      setError(err.response?.data?.error || `Could not ${action} this conversation.`);
+    }
+  }
+
+  function openThread(thread: InboxThread) {
+    router.push({
+      pathname: '/conversation/[id]',
+      params: {
+        id: thread.clientId,
+        name: thread.clientName,
+        threadId: thread._id,
+        status: thread.status,
+      },
+    });
+  }
+
+  const list = threads ?? [];
+  const pendingCount = list.filter(t => t.status === 'pending').length;
+  const unreadTotal = list
+    .filter(t => t.status === 'accepted')
+    .reduce((n, t) => n + (t.unreadCount ?? 0), 0);
+  const visibleThreads = list.filter(t => TAB_STATUSES[activeTab].includes(t.status));
+  const tabIndex = TABS.indexOf(activeTab);
+
+  const indicatorStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateX: withSpring(tabIndex * segmentWidth, {
+          damping: 18,
+          stiffness: 220,
+        }),
+      },
+    ],
+  }));
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-        <View style={styles.container}>
-        <View style={styles.tabRow}>
-            <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'requests' && styles.tabButtonActive]}
-            onPress={() => setActiveTab('requests')}
-            >
-            <Text style={[styles.tabText, activeTab === 'requests' && styles.tabTextActive]}>
-                Requests{pendingCount > 0 ? ` (${pendingCount})` : ''}
-            </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'messages' && styles.tabButtonActive]}
-            onPress={() => setActiveTab('messages')}
-            >
-            <Text style={[styles.tabText, activeTab === 'messages' && styles.tabTextActive]}>
-                Messages
-            </Text>
-            </TouchableOpacity>
+      <Animated.View entering={FadeIn.duration(400)} style={styles.header}>
+        <View style={styles.headerRow}>
+          <Text style={styles.heading}>Inbox</Text>
+          <View style={[styles.liveDot, { backgroundColor: connected ? colors.success : colors.muted }]} />
         </View>
+        <Text style={styles.subheading}>
+          {pendingCount > 0
+            ? `${pendingCount} new request${pendingCount > 1 ? 's' : ''}`
+            : unreadTotal > 0
+            ? `${unreadTotal} unread message${unreadTotal > 1 ? 's' : ''}`
+            : 'All caught up'}
+        </Text>
+      </Animated.View>
 
-        <FlatList
-            data={visibleThreads}
-            keyExtractor={item => item.id}
-            renderItem={({ item }) => (
-            <ChatListItem
-                thread={item}
-                onPress={() => {}}
-                onAccept={() => handleAccept(item.id)}
-            />
-            )}
-            ListEmptyComponent={
-            <Text style={styles.emptyText}>
-                {activeTab === 'requests' ? 'No pending requests' : 'No conversations yet'}
-            </Text>
-            }
-        />
+      <View
+        style={styles.segment}
+        onLayout={(e: LayoutChangeEvent) => setSegmentWidth((e.nativeEvent.layout.width - 8) / TABS.length)}
+      >
+        {segmentWidth > 0 && (
+          <Animated.View style={[styles.indicator, { width: segmentWidth }, indicatorStyle]} />
+        )}
+        {TABS.map(tab => {
+          const active = activeTab === tab;
+          const count = tab === 'requests' ? pendingCount : tab === 'messages' ? unreadTotal : 0;
+          return (
+            <PressableScale
+              key={tab}
+              style={styles.segmentButton}
+              scaleTo={0.97}
+              onPress={() => setActiveTab(tab)}
+            >
+              <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                {TAB_LABEL[tab]}
+              </Text>
+              {count > 0 && (
+                <Animated.View entering={ZoomIn.springify()} exiting={ZoomOut} style={styles.badge}>
+                  <Text style={styles.badgeText}>{count}</Text>
+                </Animated.View>
+              )}
+            </PressableScale>
+          );
+        })}
+      </View>
+
+      {error ? (
+        <Animated.View entering={FadeInDown} style={styles.errorBar}>
+          <Ionicons name="alert-circle" size={16} color={colors.danger} />
+          <Text style={styles.errorText}>{error}</Text>
+        </Animated.View>
+      ) : null}
+
+      {threads === null ? (
+        <View style={styles.listContent}>
+          {[0, 1, 2].map(i => (
+            <View key={i} style={styles.skeletonRow}>
+              <Skeleton style={{ width: 48, height: 48, borderRadius: 24 }} />
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Skeleton style={{ width: '45%', height: 14 }} />
+                <Skeleton style={{ width: '80%', height: 12, marginTop: 8 }} />
+              </View>
+            </View>
+          ))}
         </View>
+      ) : (
+        <Animated.FlatList
+          key={activeTab}
+          data={visibleThreads}
+          keyExtractor={item => item._id}
+          contentContainerStyle={styles.listContent}
+          itemLayoutAnimation={LinearTransition.springify().damping(18)}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
+          }
+          renderItem={({ item, index }) => (
+            <Animated.View
+              entering={FadeInDown.delay(staggerDelay(index, 70)).springify().damping(16)}
+              exiting={FadeOutRight.duration(260)}
+            >
+              <ChatListItem
+                thread={item}
+                onPress={() => openThread(item)}
+                onLongPress={() => openThreadMenu(item.clientName, item.status, action => act(item, action))}
+                onAccept={() => act(item, 'accept')}
+                onDecline={() => act(item, 'decline')}
+              />
+            </Animated.View>
+          )}
+          ListEmptyComponent={
+            <Animated.View entering={FadeIn.delay(200)} style={styles.empty}>
+              <View style={styles.emptyIcon}>
+                <Ionicons name={EMPTY[activeTab].icon} size={30} color={colors.accent} />
+              </View>
+              <Text style={styles.emptyTitle}>{EMPTY[activeTab].title}</Text>
+              <Text style={styles.emptyText}>{EMPTY[activeTab].text}</Text>
+            </Animated.View>
+          }
+        />
+      )}
     </SafeAreaView>
-    );
+  );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f5f5f5' },
-  tabRow: {
+// Owner: inbox of requests and conversations. Client: their one chat with the owner.
+export default function ChatTab() {
+  const { isOwner } = useAuth();
+  return isOwner ? <OwnerInbox /> : <ClientChat />;
+}
+
+const useStyles = makeStyles(colors => ({
+  container: { flex: 1, backgroundColor: colors.bg },
+  header: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  heading: { fontSize: 26, fontWeight: '800', color: colors.ink },
+  liveDot: { width: 8, height: 8, borderRadius: 4, marginTop: 4 },
+  subheading: { fontSize: 13, color: colors.muted, marginTop: 2 },
+  segment: {
     flexDirection: 'row',
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
+    marginHorizontal: 16,
+    marginBottom: 8,
+    padding: 4,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radius.md,
   },
-  tabButton: {
+  indicator: {
+    position: 'absolute',
+    top: 4,
+    bottom: 4,
+    left: 4,
+    backgroundColor: colors.surface,
+    borderRadius: radius.sm,
+    ...shadow.card,
+  },
+  segmentButton: {
     flex: 1,
-    paddingVertical: 14,
+    flexDirection: 'row',
+    justifyContent: 'center',
     alignItems: 'center',
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
+    paddingVertical: 10,
   },
-  tabButtonActive: { borderBottomColor: '#e0455f' },
-  tabText: { fontSize: 14, color: '#888', fontWeight: '600' },
-  tabTextActive: { color: '#111' },
-  emptyText: { textAlign: 'center', color: '#aaa', marginTop: 40 },
-});
+  segmentText: { fontSize: 14, color: colors.muted, fontWeight: '600' },
+  segmentTextActive: { color: colors.ink },
+  badge: {
+    marginLeft: 6,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    borderRadius: 9,
+    backgroundColor: colors.accent,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  badgeText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  errorBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginHorizontal: 16,
+    marginTop: 4,
+    padding: 10,
+    borderRadius: radius.sm,
+    backgroundColor: colors.accentSoft,
+  },
+  errorText: { color: colors.danger, fontSize: 13, flex: 1 },
+  listContent: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 100 },
+  skeletonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    marginBottom: 10,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+  },
+  empty: { alignItems: 'center', marginTop: 60, paddingHorizontal: 32 },
+  emptyIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.accentSoft,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  emptyTitle: { fontSize: 16, fontWeight: '700', color: colors.ink },
+  emptyText: { fontSize: 13, color: colors.muted, marginTop: 4, textAlign: 'center' },
+}));

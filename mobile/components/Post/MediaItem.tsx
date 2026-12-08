@@ -1,6 +1,7 @@
 // components/Post/MediaItem.tsx
 import React from 'react';
-import { View, Text, Image, StyleSheet } from 'react-native';
+import { View, Text, Image } from 'react-native';
+import { makeStyles, useTheme } from '../../context/ThemeContext';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -35,6 +36,8 @@ function VideoMedia({ url, width, height }: { url: string; width: number; height
 }
 
 export default function MediaItem({ media, width, height }: Props) {
+  const styles = useStyles();
+  const { colors } = useTheme();
   if (media.type === 'image') {
     return (
       <Image
@@ -52,19 +55,19 @@ export default function MediaItem({ media, width, height }: Props) {
   // Generic file — no preview possible, show a placeholder chip instead
   return (
     <View style={[styles.fileBox, { width, height }]}>
-      <Ionicons name="document-outline" size={32} color="#999" />
+      <Ionicons name="document-outline" size={32} color={colors.muted} />
       <Text style={styles.fileName} numberOfLines={1}>{media.fileName}</Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(colors => ({
   fileBox: {
-    backgroundColor: '#f0f0f0',
+    backgroundColor: colors.surfaceMuted,
     borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 12,
   },
-  fileName: { fontSize: 12, color: '#777', marginTop: 8, maxWidth: '90%' },
-});
+  fileName: { fontSize: 12, color: colors.muted, marginTop: 8, maxWidth: '90%' },
+}));

@@ -1,67 +1,106 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import api from '../api/config';
+import {
+  AuthResponse,
+  Session,
+  SessionUser,
+  clearSession,
+  fromAuthResponse,
+  loadSession,
+  saveSession,
+  subscribe,
+} from '../lib/session';
 
-type User = { id: string; email: string } | null;
+type User = SessionUser | null;
 
 type AuthContextType = {
   user: User;
   token: string | null;
+  /** null while unknown (logged out, or still asking the server) */
+  isOwner: boolean | null;
+  username: string | null;
   isLoading: boolean;
-  login: (user: User, token: string) => Promise<void>;
+  login: (auth: AuthResponse) => Promise<void>;
   logout: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
   token: null,
+  isOwner: null,
+  username: null,
   isLoading: true,
   login: async () => {},
   logout: async () => {},
 });
 
-const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+type Role = { userId: string; isOwner: boolean; username: string | null };
+const roleKey = (userId: string) => `role:${userId}`;
 
+// React view of lib/session. Token refreshes made by the API client or the
+// socket flow through here, so `token` always holds the current one.
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [session, setSession] = useState<Session | null>(null);
+  const [sessionLoaded, setSessionLoaded] = useState(false);
+  const [role, setRole] = useState<Role | null>(null);
 
   useEffect(() => {
-    async function loadStoredAuth() {
-      const storedToken = await AsyncStorage.getItem('token');
-      const storedUser = await AsyncStorage.getItem('user');
-      const storedExpiresAt = await AsyncStorage.getItem('expiresAt');
-
-      const isExpired = !storedExpiresAt || Date.now() > Number(storedExpiresAt);
-
-      if (storedToken && storedUser && !isExpired) {
-        setToken(storedToken);
-        setUser(JSON.parse(storedUser));
-      } else if (storedToken) {
-        await AsyncStorage.multiRemove(['token', 'user', 'expiresAt']);
-      }
-      setIsLoading(false);
-    }
-    loadStoredAuth();
+    const unsubscribe = subscribe(setSession);
+    loadSession().finally(() => setSessionLoaded(true));
+    return unsubscribe;
   }, []);
 
-  async function login(newUser: User, newToken: string) {
-    const expiresAt = Date.now() + THIRTY_DAYS_MS;
-    setUser(newUser);
-    setToken(newToken);
-    await AsyncStorage.setItem('token', newToken);
-    await AsyncStorage.setItem('user', JSON.stringify(newUser));
-    await AsyncStorage.setItem('expiresAt', expiresAt.toString());
+  // Owner vs client decides which tabs and screens are shown. Cached per
+  // user so the right UI still appears when the app opens offline.
+  const userId = session?.user.id ?? null;
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    (async () => {
+      const cached = await AsyncStorage.getItem(roleKey(userId)).catch(() => null);
+      if (cached && !cancelled) setRole(JSON.parse(cached));
+      try {
+        const res = await api.get<{ isOwner: boolean; username: string | null }>('/api/auth/me');
+        const next = { userId, isOwner: res.data.isOwner, username: res.data.username };
+        if (cancelled) return;
+        setRole(next);
+        AsyncStorage.setItem(roleKey(userId), JSON.stringify(next)).catch(() => {});
+      } catch {
+        // Offline with nothing cached: fall back to the client view, which
+        // only shows public content. It corrects itself on the next launch.
+        if (!cached && !cancelled) setRole({ userId, isOwner: false, username: null });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  async function login(auth: AuthResponse) {
+    await saveSession(fromAuthResponse(auth));
   }
 
   async function logout() {
-    setUser(null);
-    setToken(null);
-    await AsyncStorage.multiRemove(['token', 'user', 'expiresAt']);
+    await clearSession();
   }
 
+  // A role fetched for a previous user never applies to the current one.
+  const activeRole = role && role.userId === userId ? role : null;
+  const isLoading = !sessionLoaded || (!!session && activeRole === null);
+
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, logout }}>
+    <AuthContext.Provider
+      value={{
+        user: session?.user ?? null,
+        token: session?.accessToken ?? null,
+        isOwner: activeRole?.isOwner ?? null,
+        username: activeRole?.username ?? null,
+        isLoading,
+        login,
+        logout,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

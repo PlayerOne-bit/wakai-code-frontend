@@ -1,4 +1,4 @@
-# wakai-code-frontend
+# Wakai One — mobile app
 
 #TODO:
 > Add a log in and sign in screen

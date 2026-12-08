@@ -8,9 +8,12 @@ import {
   TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
-  StyleSheet,
-} from 'react-native';
+  } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Animated, { FadeInDown, useAnimatedStyle, withSpring } from 'react-native-reanimated';
+import PressableScale from '../ui/PressableScale';
+import { radius, staggerDelay } from '../../constants/theme';
+import { makeStyles, useTheme } from '../../context/ThemeContext';
 
 type Comment = {
   _id: string;
@@ -28,6 +31,8 @@ type Props = {
 };
 
 export default function CommentsModal({ visible, onClose, comments, onSubmit }: Props) {
+  const styles = useStyles();
+  const { colors } = useTheme();
   const [text, setText] = useState('');
 
   function handleSend() {
@@ -36,6 +41,12 @@ export default function CommentsModal({ visible, onClose, comments, onSubmit }: 
     onSubmit(trimmed);
     setText('');
   }
+
+  const canSend = text.trim().length > 0;
+  const sendStyle = useAnimatedStyle(() => ({
+    opacity: withSpring(canSend ? 1 : 0.4),
+    transform: [{ scale: withSpring(canSend ? 1 : 0.85, { damping: 12 }) }],
+  }));
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -53,7 +64,7 @@ export default function CommentsModal({ visible, onClose, comments, onSubmit }: 
               Comments {comments.length > 0 ? `(${comments.length})` : ''}
             </Text>
             <TouchableOpacity onPress={onClose}>
-              <Ionicons name="close" size={22} color="#555" />
+              <Ionicons name="close" size={22} color={colors.muted} />
             </TouchableOpacity>
           </View>
 
@@ -61,8 +72,11 @@ export default function CommentsModal({ visible, onClose, comments, onSubmit }: 
             data={comments}
             keyExtractor={item => item._id}
             style={styles.list}
-            renderItem={({ item }) => (
-              <View style={styles.commentRow}>
+            renderItem={({ item, index }) => (
+              <Animated.View
+                entering={FadeInDown.delay(staggerDelay(index, 40)).springify().damping(16)}
+                style={styles.commentRow}
+              >
                 <View style={styles.avatar}>
                   <Text style={styles.avatarLetter}>{item.authorName.charAt(0)}</Text>
                 </View>
@@ -70,7 +84,7 @@ export default function CommentsModal({ visible, onClose, comments, onSubmit }: 
                   <Text style={styles.commentAuthor}>{item.authorName}</Text>
                   <Text style={styles.commentText}>{item.text}</Text>
                 </View>
-              </View>
+              </Animated.View>
             )}
             ListEmptyComponent={
               <Text style={styles.emptyText}>No comments yet — be the first.</Text>
@@ -81,13 +95,16 @@ export default function CommentsModal({ visible, onClose, comments, onSubmit }: 
             <TextInput
               style={styles.input}
               placeholder="Add a comment..."
+              placeholderTextColor={colors.muted}
               value={text}
               onChangeText={setText}
               multiline
             />
-            <TouchableOpacity style={styles.sendButton} onPress={handleSend}>
-              <Ionicons name="send" size={18} color="#fff" />
-            </TouchableOpacity>
+            <PressableScale onPress={handleSend} disabled={!canSend} haptic scaleTo={0.85}>
+              <Animated.View style={[styles.sendButton, sendStyle]}>
+                <Ionicons name="send" size={16} color="#fff" />
+              </Animated.View>
+            </PressableScale>
           </View>
         </KeyboardAvoidingView>
       </View>
@@ -95,13 +112,13 @@ export default function CommentsModal({ visible, onClose, comments, onSubmit }: 
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(colors => ({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
   backdropTouchable: { flex: 1 },
   sheet: {
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
     maxHeight: '75%',
     paddingBottom: 12,
   },
@@ -109,7 +126,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#ddd',
+    backgroundColor: colors.border,
     alignSelf: 'center',
     marginTop: 8,
   },
@@ -120,49 +137,57 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#eee',
+    borderBottomColor: colors.border,
   },
-  headerText: { fontSize: 15, fontWeight: '700' },
+  headerText: { fontSize: 16, fontWeight: '800', color: colors.ink },
   list: { paddingHorizontal: 16 },
   commentRow: { flexDirection: 'row', paddingVertical: 10 },
   avatar: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#7a1f1f',
+    backgroundColor: colors.deep,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 10,
   },
   avatarLetter: { color: '#fff', fontWeight: '700', fontSize: 13 },
-  commentBody: { flex: 1 },
-  commentAuthor: { fontSize: 13, fontWeight: '600' },
-  commentText: { fontSize: 13, color: '#444', marginTop: 2 },
-  emptyText: { textAlign: 'center', color: '#aaa', marginTop: 24, marginBottom: 24 },
+  commentBody: {
+    flex: 1,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radius.md,
+    borderTopLeftRadius: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  commentAuthor: { fontSize: 13, fontWeight: '700', color: colors.ink },
+  commentText: { fontSize: 13, color: colors.inkSoft, marginTop: 2 },
+  emptyText: { textAlign: 'center', color: colors.muted, marginTop: 24, marginBottom: 24 },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     paddingHorizontal: 16,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#eee',
+    borderTopColor: colors.border,
   },
   input: {
     flex: 1,
-    backgroundColor: '#f0f0f0',
+    backgroundColor: colors.surfaceMuted,
     borderRadius: 20,
     paddingHorizontal: 14,
     paddingVertical: 8,
     fontSize: 14,
+    color: colors.ink,
     maxHeight: 100,
   },
   sendButton: {
-    backgroundColor: '#e0455f',
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    backgroundColor: colors.accent,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     justifyContent: 'center',
     alignItems: 'center',
     marginLeft: 8,
   },
-});
+}));

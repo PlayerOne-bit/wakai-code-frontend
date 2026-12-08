@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="red" x1="0" y1="0" x2="1" y2="0" gradientUnits="objectBoundingBox">
+      <stop offset="0" stop-color="#ff5a74"/>
+      <stop offset="0.5" stop-color="#e0455f"/>
+      <stop offset="1" stop-color="#7a1424"/>
+    </linearGradient>
+    <linearGradient id="redStroke" x1="147" y1="0" x2="940" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff5a74"/>
+      <stop offset="0.55" stop-color="#e0455f"/>
+      <stop offset="1" stop-color="#8a1426"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.65">
+      <stop offset="0" stop-color="#3a0d14"/>
+      <stop offset="0.6" stop-color="#140608"/>
+      <stop offset="1" stop-color="#0a0a0a"/>
+    </radialGradient>
+  </defs><g transform="translate(512 512) scale(0.92) translate(-512 -512) translate(-31 0)" fill="url(#redStroke)"><polygon points="147,300 263,300 383,724 267,724"/><polygon points="387,410 503,410 383,724 267,724"/><polygon points="387,410 503,410 623,724 507,724"/><polygon points="627,300 743,300 623,724 507,724"/>
+  <rect x="830" y="300" width="110" height="424"/>
+  <polygon points="762,362 840,300 840,412 762,474"/></g></svg>
