@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { useUpload } from '../../context/UploadContext';
 import { useOwnerProfile } from '../../hooks/useOwnerProfile';
+import { MAX_CONTENT, centered, useResponsive } from '../../hooks/useResponsive';
 import * as WebBrowser from 'expo-web-browser';
 
 type Comment = {
@@ -62,6 +63,10 @@ export default function PostScreen() {
   const styles = useStyles();
   const { colors } = useTheme();
   const { user, isOwner } = useAuth();
+  const { columns, contentWidth } = useResponsive();
+  // Wide windows: posts in a grid; phones: one column with a sticky filter bar.
+  const grid = columns > 1;
+  const slotWidth = grid ? Math.floor(contentWidth / columns) : undefined;
   const { profile, uploading, pickAndUpload, reload: reloadProfile } = useOwnerProfile();
   const [posts, setPosts] = useState<Post[]>([]);
   const [sortBy, setSortBy] = useState<SortOption>('recent');
@@ -197,11 +202,34 @@ export default function PostScreen() {
     return result;
   }, [posts, sortBy, category, search]);
 
-  const listData: ListRow[] = useMemo(
-    () => [{ type: 'filter' }, ...filteredPosts.map(p => ({ type: 'post' as const, ...p }))],
-    [filteredPosts]
-  );
+  const listData: ListRow[] = useMemo(() => {
+    const rows = filteredPosts.map(p => ({ type: 'post' as const, ...p }));
+    return grid ? rows : [{ type: 'filter' as const }, ...rows];
+  }, [filteredPosts, grid]);
 const activePost = posts.find(p => p._id === activePostId);
+  const profileHeader = (
+    <ProfileHeader
+      profile={profile}
+      editable={!!isOwner}
+      uploading={uploading}
+      onDonate={() => openDonate(profile?.donateUrl)}
+      onMessage={() => router.push('/chat')}
+      onEditProfile={() => router.push('/edit-profile')}
+      onChangeCover={() => pickAndUpload('cover')}
+      onChangeAvatar={() => pickAndUpload('avatar')}
+    />
+  );
+  const filterBar = (
+    <CategorySortBar
+      sortBy={sortBy}
+      setSortBy={setSortBy}
+      category={category}
+      setCategory={setCategory}
+      search={search}
+      setSearch={setSearch}
+    />
+  );
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.container}>
@@ -218,38 +246,34 @@ const activePost = posts.find(p => p._id === activePostId);
           </Animated.View>
         )}
         <Animated.FlatList
+          // Changing the column count needs a fresh list.
+          key={`cols-${columns}`}
           data={listData}
+          numColumns={columns}
+          columnWrapperStyle={grid ? centered(MAX_CONTENT) : undefined}
           keyExtractor={item => (item.type === 'filter' ? 'filter-bar' : item._id)}
-          itemLayoutAnimation={LinearTransition.springify().damping(18)}
+          itemLayoutAnimation={grid ? undefined : LinearTransition.springify().damping(18)}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
           }
           ListHeaderComponent={
-            <ProfileHeader
-              profile={profile}
-              editable={!!isOwner}
-              uploading={uploading}
-              onDonate={() => openDonate(profile?.donateUrl)}
-              onMessage={() => router.push('/chat')}
-              onEditProfile={() => router.push('/edit-profile')}
-              onChangeCover={() => pickAndUpload('cover')}
-              onChangeAvatar={() => pickAndUpload('avatar')}
-            />
+            grid ? (
+              <View>
+                {profileHeader}
+                <View style={centered(MAX_CONTENT)}>{filterBar}</View>
+              </View>
+            ) : (
+              profileHeader
+            )
           }
-          stickyHeaderIndices={[1]}
+          stickyHeaderIndices={grid ? undefined : [1]}
           renderItem={({ item, index }) =>
             item.type === 'filter' ? (
-              <CategorySortBar
-                sortBy={sortBy}
-                setSortBy={setSortBy}
-                category={category}
-                setCategory={setCategory}
-                search={search}
-                setSearch={setSearch}
-              />
+              filterBar
             ) : (
               <Animated.View
-                entering={FadeInDown.delay(staggerDelay(index - 1, 70, 5)).springify().damping(16)}
+                entering={FadeInDown.delay(staggerDelay(grid ? index : index - 1, 70, 5)).springify().damping(16)}
+                style={grid ? { width: slotWidth } : undefined}
               >
                 <PostCard
                   post={item}
@@ -258,13 +282,14 @@ const activePost = posts.find(p => p._id === activePostId);
                   onCommentPress={() => setActivePostId(item._id)}
                   onDeletePress={isOwner ? () => handleDelete(item._id) : undefined}
                   onOpen={() => router.push({ pathname: '/posts/[id]', params: { id: item._id } })}
+                  slotWidth={slotWidth}
                 />
               </Animated.View>
             )
           }
           ListFooterComponent={
             !loaded ? (
-              <View style={styles.skeletonWrap}>
+              <View style={[styles.skeletonWrap, grid && centered(MAX_CONTENT)]}>
                 {[0, 1].map(i => (
                   <View key={i} style={styles.skeletonCard}>
                     <Skeleton style={{ width: '60%', height: 16 }} />

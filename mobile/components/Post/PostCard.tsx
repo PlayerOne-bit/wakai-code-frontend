@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, FlatList, Dimensions, Platform } from 'react-native';
+import { View, Text, FlatList, Platform, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import Animated, {
@@ -15,10 +15,8 @@ import PressableScale from '../ui/PressableScale';
 import { radius, shadow } from '../../constants/theme';
 import { makeStyles, useTheme } from '../../context/ThemeContext';
 
-const SCREEN_WIDTH = Dimensions.get('window').width;
 const CARD_MARGIN = 12;
 const CARD_PADDING = 14;
-const AVAILABLE_WIDTH = SCREEN_WIDTH - (CARD_MARGIN * 2) - (CARD_PADDING * 2);
 const MEDIA_HEIGHT = 240; // fixed height for the carousel — items letterbox/fit within it via contentFit/resizeMode
 
 type Comment = {
@@ -56,6 +54,8 @@ type Props = {
   onDeletePress?: () => void;
   /** Opens the full post. Inner buttons (like, comment, delete, media) keep their own taps. */
   onOpen?: () => void;
+  /** Width of the slot the card sits in (grid column); defaults to the window width. */
+  slotWidth?: number;
 };
 
 // Pagination dot that stretches into a pill when active.
@@ -76,7 +76,10 @@ export default function PostCard({
   onCommentPress,
   onDeletePress,
   onOpen,
+  slotWidth,
 }: Props) {
+  const { width: windowWidth } = useWindowDimensions();
+  const AVAILABLE_WIDTH = (slotWidth ?? windowWidth) - CARD_MARGIN * 2 - CARD_PADDING * 2;
   const styles = useStyles();
   const { colors } = useTheme();
   const likes = post.likes ?? [];

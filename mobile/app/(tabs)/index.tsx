@@ -17,6 +17,7 @@ import { unregisterPushAsync } from '../../lib/push';
 import EarningsChart, { MonthAmount } from '../../components/Dashboard/EarningsChart';
 import { gradients, radius, shadow, staggerDelay } from '../../constants/theme';
 import { makeStyles, useTheme } from '../../context/ThemeContext';
+import { MAX_CONTENT, centered, useResponsive } from '../../hooks/useResponsive';
 
 type Stats = {
   posts: number;
@@ -71,6 +72,7 @@ function StatCard({
   full,
   sub,
   onPress,
+  wide,
 }: {
   label: string;
   value: number;
@@ -81,13 +83,14 @@ function StatCard({
   full?: boolean;
   sub?: string | null;
   onPress?: () => void;
+  wide?: boolean;
 }) {
   const styles = useStyles();
   const { colors } = useTheme();
   return (
     <Animated.View
       entering={FadeInDown.delay(200 + staggerDelay(index, 70)).springify().damping(15)}
-      style={[styles.cardWrap, full && styles.cardWrapFull]}
+      style={[styles.cardWrap, wide && styles.cardWrapWide, full && !wide && styles.cardWrapFull]}
     >
       <PressableScale style={styles.card} scaleTo={0.96} onPress={onPress} disabled={!onPress} haptic={!!onPress}>
         <View style={styles.cardTop}>
@@ -110,6 +113,7 @@ function StatCard({
 
 function DashboardScreen() {
   const styles = useStyles();
+  const { isWide } = useResponsive();
   const { colors } = useTheme();
   const { user, logout } = useAuth();
   const [stats, setStats] = useState<Stats | null>(null);
@@ -143,7 +147,7 @@ function DashboardScreen() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, isWide && centered(MAX_CONTENT)]}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
         }
@@ -211,6 +215,7 @@ function DashboardScreen() {
               full={i === STAT_TILES.length - 1 && STAT_TILES.length % 2 === 1}
               sub={stats && t.sub ? t.sub(stats) : null}
               onPress={t.href ? () => router.push(t.href!) : undefined}
+              wide={isWide}
             />
           ))}
         </View>
@@ -306,6 +311,7 @@ const useStyles = makeStyles(colors => ({
   sectionTitle: { fontSize: 16, fontWeight: '700', color: colors.ink, marginTop: 24, marginBottom: 12 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
   cardWrap: { width: '48%', marginBottom: 12 },
+  cardWrapWide: { width: '32%' },
   cardWrapFull: { width: '100%' },
   card: {
     backgroundColor: colors.surface,

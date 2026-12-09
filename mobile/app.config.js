@@ -15,6 +15,12 @@ module.exports = ({ config }) => {
 
   return {
     ...config,
+    // The desktop (Electron) build exports a single-page app; see
+    // wakai-one-desktop/scripts/build-web.cjs. Normal builds keep app.json's value.
+    web: {
+      ...config.web,
+      ...(process.env.EXPO_WEB_OUTPUT ? { output: process.env.EXPO_WEB_OUTPUT } : {}),
+    },
     android: {
       ...config.android,
       ...(googleServicesFile ? { googleServicesFile } : {}),

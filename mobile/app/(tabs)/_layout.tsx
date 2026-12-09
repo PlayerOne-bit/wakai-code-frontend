@@ -12,6 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { makeStyles, useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
+import { useResponsive } from '../../hooks/useResponsive';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -64,19 +65,36 @@ const tapHaptic = () => {
 export default function TabsLayout() {
   const { colors } = useTheme();
   const { isOwner } = useAuth();
+  const { isWide } = useResponsive();
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.muted,
-        tabBarLabelStyle: { fontSize: 11, fontWeight: '600', marginTop: 2 },
-        tabBarStyle: {
-          backgroundColor: colors.surface,
-          borderTopColor: colors.border,
-          height: Platform.OS === 'ios' ? 88 : 66,
-          paddingTop: 6,
-        },
+        // Wide windows get a sidebar with labels beside the icons.
+        tabBarPosition: isWide ? 'left' : 'bottom',
+        tabBarLabelPosition: isWide ? 'beside-icon' : 'below-icon',
+        tabBarLabelStyle: isWide
+          ? { fontSize: 14, fontWeight: '700', marginLeft: 12 }
+          : { fontSize: 11, fontWeight: '600', marginTop: 2 },
+        tabBarItemStyle: isWide ? { justifyContent: 'flex-start', paddingHorizontal: 16, borderRadius: 12, marginHorizontal: 10, marginVertical: 2, maxHeight: 52 } : undefined,
+        tabBarStyle: isWide
+          ? {
+              backgroundColor: colors.surface,
+              borderRightColor: colors.border,
+              borderRightWidth: 1,
+              width: 240,
+              minWidth: 240, // the navigator's default sidebar is 360px (Material spec)
+              paddingTop: 24,
+            }
+          : {
+              backgroundColor: colors.surface,
+              borderTopColor: colors.border,
+              height: Platform.OS === 'ios' ? 88 : 66,
+              paddingTop: 6,
+            },
+        tabBarActiveBackgroundColor: isWide ? colors.accentSoft : undefined,
         animation: 'shift',
       }}
       screenListeners={{ tabPress: tapHaptic }}

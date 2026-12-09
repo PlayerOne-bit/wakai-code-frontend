@@ -6,7 +6,7 @@ import {
   TextInput,
   ScrollView,
   FlatList,
-  Dimensions,
+  useWindowDimensions,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
@@ -37,8 +37,8 @@ import { radius, staggerDelay } from '../../constants/theme';
 import { PostComment, PostDoc, mediaOf } from '../../types/post';
 import { relativeTime } from '../../utils/time';
 
-const WIDTH = Dimensions.get('window').width;
-const GALLERY_HEIGHT = Math.round(WIDTH * 0.8);
+// The screen is centered at 960px on wide windows (see app/_layout.tsx).
+const PAGE_MAX = 960;
 
 function goBack() {
   if (router.canGoBack()) router.back();
@@ -47,6 +47,10 @@ function goBack() {
 
 export default function PostDetailScreen() {
   const styles = useStyles();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const WIDTH = Math.min(windowWidth, PAGE_MAX);
+  // Square-ish on phones; capped so a wide window doesn't get a giant gallery.
+  const GALLERY_HEIGHT = Math.round(Math.min(WIDTH * 0.8, windowHeight * 0.6));
   const { colors } = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user, isOwner } = useAuth();

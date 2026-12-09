@@ -132,6 +132,10 @@ const useStyles = makeStyles(colors => ({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
   backdropTouchable: { flex: 1 },
   sheet: {
+    // Full width on phones; a centered card on wide screens.
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,

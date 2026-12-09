@@ -12,16 +12,18 @@ import { useAuth } from '../../context/AuthContext';
 import { makeStyles, useTheme } from '../../context/ThemeContext';
 import { gradients, radius, shadow } from '../../constants/theme';
 import { unregisterPushAsync } from '../../lib/push';
+import { centered, useResponsive } from '../../hooks/useResponsive';
 
 export default function AccountScreen() {
   const styles = useStyles();
   const { colors } = useTheme();
   const { user, username, logout } = useAuth();
+  const { isWide } = useResponsive();
   const name = username ?? user?.email?.split('@')[0] ?? 'there';
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={[styles.content, isWide && centered(640)]}>
         <Animated.View entering={FadeInUp.duration(500)} style={styles.header}>
           <View style={styles.avatar}>
             <Text style={styles.avatarLetter}>{name.charAt(0).toUpperCase()}</Text>

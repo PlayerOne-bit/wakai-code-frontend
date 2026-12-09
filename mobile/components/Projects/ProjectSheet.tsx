@@ -194,6 +194,10 @@ function SheetBody({ project, clientSuggestions, presetClientName, onClose, onSa
 const useStyles = makeStyles(colors => ({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   sheet: {
+    // Full width on phones; a centered card on wide screens.
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,

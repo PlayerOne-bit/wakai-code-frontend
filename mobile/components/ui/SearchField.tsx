@@ -1,11 +1,13 @@
 // components/ui/SearchField.tsx — rounded search box with a clear button.
-import React, { useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { TextInput, StyleProp, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { ZoomIn, ZoomOut, interpolateColor, useAnimatedStyle, useDerivedValue, withTiming } from 'react-native-reanimated';
 import PressableScale from './PressableScale';
 import { makeStyles, useTheme } from '../../context/ThemeContext';
 import { radius } from '../../constants/theme';
+import { useFocusEffect } from 'expo-router';
+import { registerSearchFocus } from '../../lib/desktop';
 
 export default function SearchField({
   value,
@@ -21,6 +23,9 @@ export default function SearchField({
   const styles = useStyles();
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  // Desktop: Ctrl+K focuses the search box of whichever screen is showing.
+  useFocusEffect(useCallback(() => registerSearchFocus(() => inputRef.current?.focus()), []));
   const focus = useDerivedValue(() => withTiming(focused ? 1 : 0, { duration: 180 }));
   const boxStyle = useAnimatedStyle(() => ({
     borderColor: interpolateColor(focus.value, [0, 1], [colors.surfaceMuted, colors.accent]),
@@ -30,6 +35,7 @@ export default function SearchField({
     <Animated.View style={[styles.box, boxStyle, style]}>
       <Ionicons name="search" size={16} color={focused ? colors.accent : colors.muted} />
       <TextInput
+        ref={inputRef}
         style={styles.input}
         value={value}
         onChangeText={onChangeText}
