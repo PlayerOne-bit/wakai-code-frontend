@@ -16,6 +16,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import api from '../../api/config';
 import ChatListItem from '../../components/Chat/ChatListItem';
+import SwipeRow from '../../components/ui/SwipeRow';
+import SearchField from '../../components/ui/SearchField';
 import ClientChat from '../../components/Chat/ClientChat';
 import PressableScale from '../../components/ui/PressableScale';
 import Skeleton from '../../components/ui/Skeleton';
@@ -55,6 +57,24 @@ function OwnerInbox() {
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>('requests');
   const [segmentWidth, setSegmentWidth] = useState(0);
+  const [query, setQuery] = useState('');
+  // Server matches for message text, tagged with the query they answer so a
+  // stale response never shows under a newer search.
+  const [hitsState, setHitsState] = useState<{ q: string; hits: Record<string, string> }>({ q: '', hits: {} });
+  const [online, setOnline] = useState<Record<string, boolean>>({});
+
+  // Message-text search runs on the server, debounced.
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) return;
+    const t = setTimeout(() => {
+      api
+        .get<{ clientId: string; snippet: string }[]>('/api/threads/search', { params: { q } })
+        .then(res => setHitsState({ q, hits: Object.fromEntries(res.data.map(h => [h.clientId, h.snippet])) }))
+        .catch(() => setHitsState({ q, hits: {} }));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [query]);
 
   const load = useCallback(async () => {
     try {
@@ -97,13 +117,27 @@ function OwnerInbox() {
       );
     };
 
+    const onPresence = (p: { userId: string; online: boolean }) =>
+      setOnline(prev => ({ ...prev, [p.userId]: p.online }));
+
     socket.on('thread_updated', onThread);
     socket.on('receive_message', onMessage);
+    socket.on('presence', onPresence);
     return () => {
       socket.off('thread_updated', onThread);
       socket.off('receive_message', onMessage);
+      socket.off('presence', onPresence);
     };
   }, [socket, user?.id]);
+
+  // Who's online right now, for everyone in the inbox.
+  const clientIdsKey = (threads ?? []).map(t => t.clientId).join(',');
+  useEffect(() => {
+    if (!socket || !connected || !clientIdsKey) return;
+    socket.emit('presence_query', { userIds: clientIdsKey.split(',') }, (r: { online: Record<string, boolean> }) =>
+      setOnline(r?.online ?? {})
+    );
+  }, [socket, connected, clientIdsKey]);
 
   async function onRefresh() {
     setRefreshing(true);
@@ -149,7 +183,15 @@ function OwnerInbox() {
   const unreadTotal = list
     .filter(t => t.status === 'accepted')
     .reduce((n, t) => n + (t.unreadCount ?? 0), 0);
-  const visibleThreads = list.filter(t => TAB_STATUSES[activeTab].includes(t.status));
+  const q = query.trim().toLowerCase();
+  const searching = q.length > 0;
+  const messageHits = hitsState.q === query.trim() ? hitsState.hits : {};
+  // Searching looks across every tab: name, latest message, or any message text.
+  const visibleThreads = searching
+    ? list.filter(
+        t => t.clientName.toLowerCase().includes(q) || t.lastMessage.toLowerCase().includes(q) || messageHits[t.clientId]
+      )
+    : list.filter(t => TAB_STATUSES[activeTab].includes(t.status));
   const tabIndex = TABS.indexOf(activeTab);
 
   const indicatorStyle = useAnimatedStyle(() => ({
@@ -179,6 +221,14 @@ function OwnerInbox() {
         </Text>
       </Animated.View>
 
+      <SearchField
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Search names and messages"
+        style={styles.search}
+      />
+
+      {!searching && (
       <View
         style={styles.segment}
         onLayout={(e: LayoutChangeEvent) => setSegmentWidth((e.nativeEvent.layout.width - 8) / TABS.length)}
@@ -208,6 +258,7 @@ function OwnerInbox() {
           );
         })}
       </View>
+      )}
 
       {error ? (
         <Animated.View entering={FadeInDown} style={styles.errorBar}>
@@ -230,7 +281,7 @@ function OwnerInbox() {
         </View>
       ) : (
         <Animated.FlatList
-          key={activeTab}
+          key={searching ? 'search' : activeTab}
           data={visibleThreads}
           keyExtractor={item => item._id}
           contentContainerStyle={styles.listContent}
@@ -243,13 +294,30 @@ function OwnerInbox() {
               entering={FadeInDown.delay(staggerDelay(index, 70)).springify().damping(16)}
               exiting={FadeOutRight.duration(260)}
             >
-              <ChatListItem
-                thread={item}
-                onPress={() => openThread(item)}
-                onLongPress={() => openThreadMenu(item.clientName, item.status, action => act(item, action))}
-                onAccept={() => act(item, 'accept')}
-                onDecline={() => act(item, 'decline')}
-              />
+              {item.status === 'pending' ? (
+                // Swipe right to accept, left to decline.
+                <SwipeRow
+                  left={{ label: 'Accept', icon: 'checkmark', color: colors.success, onTrigger: () => act(item, 'accept') }}
+                  right={{ label: 'Decline', icon: 'close', color: colors.muted, onTrigger: () => act(item, 'decline') }}
+                >
+                  <ChatListItem
+                    thread={item}
+                    style={{ marginBottom: 0 }}
+                    onPress={() => openThread(item)}
+                    onLongPress={() => openThreadMenu(item.clientName, item.status, action => act(item, action))}
+                    onAccept={() => act(item, 'accept')}
+                    onDecline={() => act(item, 'decline')}
+                  />
+                </SwipeRow>
+              ) : (
+                <ChatListItem
+                  thread={item}
+                  online={online[item.clientId]}
+                  previewOverride={searching && !item.lastMessage.toLowerCase().includes(q) ? messageHits[item.clientId] : undefined}
+                  onPress={() => openThread(item)}
+                  onLongPress={() => openThreadMenu(item.clientName, item.status, action => act(item, action))}
+                />
+              )}
             </Animated.View>
           )}
           ListEmptyComponent={
@@ -257,8 +325,10 @@ function OwnerInbox() {
               <View style={styles.emptyIcon}>
                 <Ionicons name={EMPTY[activeTab].icon} size={30} color={colors.accent} />
               </View>
-              <Text style={styles.emptyTitle}>{EMPTY[activeTab].title}</Text>
-              <Text style={styles.emptyText}>{EMPTY[activeTab].text}</Text>
+              <Text style={styles.emptyTitle}>{searching ? 'No matches' : EMPTY[activeTab].title}</Text>
+              <Text style={styles.emptyText}>
+                {searching ? `Nothing found for "${query.trim()}".` : EMPTY[activeTab].text}
+              </Text>
             </Animated.View>
           }
         />
@@ -280,6 +350,7 @@ const useStyles = makeStyles(colors => ({
   heading: { fontSize: 26, fontWeight: '800', color: colors.ink },
   liveDot: { width: 8, height: 8, borderRadius: 4, marginTop: 4 },
   subheading: { fontSize: 13, color: colors.muted, marginTop: 2 },
+  search: { marginHorizontal: 16, marginBottom: 10 },
   segment: {
     flexDirection: 'row',
     marginHorizontal: 16,

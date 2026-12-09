@@ -38,6 +38,9 @@ import { ChatMessage, ThreadStatus } from '../../types/chat';
 import { clockTime } from '../../utils/time';
 import { setActiveConversation } from '../../lib/push';
 import { ThreadAction, openThreadMenu, runThreadAction } from '../../lib/threadActions';
+import ClientProjectsStrip from './ClientProjectsStrip';
+import ClientProjectsPanel from './ClientProjectsPanel';
+import TypingBubble from './TypingBubble';
 
 // Opened from a notification on a cold start there is nothing to go back to.
 function goBack() {
@@ -87,6 +90,7 @@ function Bubble({
   lastInGroup,
   showDay,
   onRetry,
+  seen,
 }: {
   message: ChatMessage;
   mine: boolean;
@@ -94,6 +98,8 @@ function Bubble({
   lastInGroup: boolean;
   showDay: boolean;
   onRetry: () => void;
+  /** Shown under my newest message once the other person has read it. */
+  seen?: boolean;
 }) {
   const styles = useStyles();
   const { colors } = useTheme();
@@ -156,6 +162,11 @@ function Bubble({
         {message.failed && (
           <Text style={[styles.failedText, { color: colors.danger }]}>Not sent · tap to retry</Text>
         )}
+        {seen && (
+          <Animated.Text entering={FadeIn.duration(250)} style={styles.seenText}>
+            Seen
+          </Animated.Text>
+        )}
       </Animated.View>
     </View>
   );
@@ -182,6 +193,11 @@ export default function ConversationView({
   const [accepting, setAccepting] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [sendError, setSendError] = useState('');
+  const [otherTyping, setOtherTyping] = useState(false);
+  const [otherOnline, setOtherOnline] = useState(false);
+  const readTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTypingEmit = useRef(0);
   const listRef = useRef<FlatList<ChatMessage>>(null);
 
   // While this screen is focused, pushes from this person are not shown as banners.
@@ -218,7 +234,23 @@ export default function ConversationView({
     join();
     socket.on('connect', join); // rejoin after reconnects
 
+    const onTyping = ({ from }: { from: string }) => {
+      if (from !== otherId) return;
+      setOtherTyping(true);
+      if (typingTimer.current) clearTimeout(typingTimer.current);
+      typingTimer.current = setTimeout(() => setOtherTyping(false), 3500);
+    };
+    socket.on('typing', onTyping);
+
     const onMessage = (m: ChatMessage) => {
+      if (m.senderId === otherId) {
+        setOtherTyping(false);
+        // I'm looking at it: mark read right away so they see "Seen".
+        if (readTimer.current) clearTimeout(readTimer.current);
+        readTimer.current = setTimeout(() => {
+          api.post(`/api/messages/${otherId}/read`).catch(() => {});
+        }, 400);
+      }
       const inThisChat =
         (m.senderId === otherId && m.receiverId === myId) ||
         (m.senderId === myId && m.receiverId === otherId);
@@ -261,12 +293,34 @@ export default function ConversationView({
       if (t._id === threadId) setStatus(t.status);
     };
 
+    const onPresence = (p: { userId: string; online: boolean }) => {
+      if (p.userId === otherId) setOtherOnline(p.online);
+    };
+    const askPresence = () =>
+      socket.emit('presence_query', { userId: otherId }, (r: { online: boolean }) => setOtherOnline(!!r?.online));
+    askPresence();
+    socket.on('connect', askPresence);
+    socket.on('presence', onPresence);
+
+    // They read my messages → mark mine as read ("Seen").
+    const onRead = ({ by }: { by: string }) => {
+      if (by !== otherId) return;
+      setMessages(prev => prev?.map(m => (m.senderId === myId && !m.read ? { ...m, read: true } : m)) ?? prev);
+    };
+    socket.on('messages_read', onRead);
+
     socket.on('receive_message', onMessage);
     socket.on('error_message', onError);
     socket.on('thread_updated', onThread);
     return () => {
       socket.off('connect', join);
       socket.off('receive_message', onMessage);
+      socket.off('typing', onTyping);
+      socket.off('presence', onPresence);
+      socket.off('connect', askPresence);
+      socket.off('messages_read', onRead);
+      if (readTimer.current) clearTimeout(readTimer.current);
+      if (typingTimer.current) clearTimeout(typingTimer.current);
       socket.off('error_message', onError);
       socket.off('thread_updated', onThread);
     };
@@ -288,6 +342,16 @@ export default function ConversationView({
     }
     socket.emit('send_message', { receiverId: otherId, text: trimmed });
     if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  }
+
+  // Tell the other side we're typing — at most every 2 seconds.
+  function handleTextChange(value: string) {
+    setText(value);
+    const now = Date.now();
+    if (value.trim() && socket && connected && status === 'accepted' && now - lastTypingEmit.current > 2000) {
+      lastTypingEmit.current = now;
+      socket.emit('typing', { to: otherId });
+    }
   }
 
   function handleSend() {
@@ -313,6 +377,7 @@ export default function ConversationView({
 
   // Inverted list renders newest at the bottom; data must be newest-first.
   const reversed = useMemo(() => [...(messages ?? [])].reverse(), [messages]);
+  const newestMineId = useMemo(() => reversed.find(m => m.senderId === myId)?._id, [reversed, myId]);
 
   const canSend = text.trim().length > 0;
   const sendStyle = useAnimatedStyle(() => ({
@@ -336,12 +401,17 @@ export default function ConversationView({
         <View style={{ flex: 1 }}>
           <Text style={styles.name} numberOfLines={1}>{name}</Text>
           <View style={styles.statusRow}>
-            <View style={[styles.statusDot, { backgroundColor: connected ? colors.success : colors.muted }]} />
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: status === 'accepted' && connected && otherOnline ? colors.success : colors.muted },
+              ]}
+            />
             <Text style={styles.statusText}>
               {status === 'pending'
                 ? isOwner ? 'Chat request' : 'Awaiting approval'
                 : status === 'accepted'
-                ? connected ? 'Connected' : 'Reconnecting…'
+                ? !connected ? 'Reconnecting…' : otherOnline ? 'Online' : 'Offline'
                 : STATUS_TEXT[status]}
             </Text>
           </View>
@@ -357,6 +427,11 @@ export default function ConversationView({
           </PressableScale>
         )}
       </Animated.View>
+
+      {isOwner && (status === 'accepted' || status === 'closed') && (
+        <ClientProjectsStrip clientId={otherId} clientName={name} />
+      )}
+      {!isOwner && <ClientProjectsPanel />}
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
@@ -390,9 +465,12 @@ export default function ConversationView({
                   lastInGroup={!newer || newer.senderId !== item.senderId}
                   showDay={showDay}
                   onRetry={() => send(item.text, item._id)}
+                  seen={item._id === newestMineId && item.read && !item.pending}
                 />
               );
             }}
+            // Inverted list: the header sits at the bottom, under the newest message.
+            ListHeaderComponent={otherTyping ? <TypingBubble /> : undefined}
             ListEmptyComponent={
               <Animated.View entering={FadeIn.delay(150)} style={[styles.empty, { transform: [{ scaleY: -1 }] }]}>
                 <Ionicons name="chatbubbles-outline" size={34} color={colors.accent} />
@@ -467,7 +545,7 @@ export default function ConversationView({
               placeholder="Message…"
               placeholderTextColor={colors.muted}
               value={text}
-              onChangeText={setText}
+              onChangeText={handleTextChange}
               multiline
             />
             <PressableScale onPress={handleSend} disabled={!canSend} scaleTo={0.85}>
@@ -566,6 +644,7 @@ const useStyles = makeStyles(colors => ({
   metaRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', marginTop: 3 },
   time: { fontSize: 10, color: colors.muted },
   timeMine: { color: 'rgba(255,255,255,0.8)' },
+  seenText: { fontSize: 11, color: colors.muted, marginTop: 3, fontWeight: '600' },
   failedText: { fontSize: 11, marginTop: 3 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 60 },
   emptyText: { color: colors.muted, fontSize: 14 },

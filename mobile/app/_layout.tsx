@@ -3,6 +3,7 @@ import { View, ActivityIndicator } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { DarkTheme, DefaultTheme, ThemeProvider as NavThemeProvider } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { UploadProvider } from '../context/UploadContext';
 import { SocketProvider } from '../context/SocketContext';
@@ -57,6 +58,11 @@ function RootNavigator() {
           />
           <Stack.Screen name="conversation/[id]" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="projects" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="posts/[id]" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen
+            name="edit-post/[id]"
+            options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+          />
           <Stack.Screen
             name="edit-profile"
             options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
@@ -74,6 +80,8 @@ function RootNavigator() {
 
 export default function RootLayout() {
   return (
+    // Required for swipe gestures (react-native-gesture-handler).
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
       <ThemeProvider>
         <AuthProvider>
@@ -85,5 +93,6 @@ export default function RootLayout() {
         </AuthProvider>
       </ThemeProvider>
     </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

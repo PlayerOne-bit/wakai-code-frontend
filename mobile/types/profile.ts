@@ -10,4 +10,6 @@ export type PublicProfile = {
   bio: string;
   roles: string[];
   stats: ProfileStat[];
+  /** https link for the Donate button; '' when not set */
+  donateUrl: string;
 };

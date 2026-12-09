@@ -25,6 +25,7 @@ type Stats = {
   projects: number;
   activeProjects: number;
   clients: number;
+  contacts: number;
   openRequests: number;
   unreadMessages: number;
   earnings: number;
@@ -46,7 +47,7 @@ const STAT_TILES: {
   sub?: (s: Stats) => string | null;
 }[] = [
   { key: 'projects', label: 'Projects', icon: 'cube', tint: '#7a5af8', href: '/projects', sub: s => `${s.activeProjects} active` },
-  { key: 'clients', label: 'Clients', icon: 'people', tint: '#2fa36b', href: '/chat' },
+  { key: 'clients', label: 'Paying clients', icon: 'people', tint: '#2fa36b', href: '/chat', sub: s => `${s.contacts} contact${s.contacts === 1 ? '' : 's'}` },
   { key: 'openRequests', label: 'Open requests', icon: 'mail-unread', tint: '#d97706', href: '/chat' },
   { key: 'unreadMessages', label: 'Unread', icon: 'chatbubble-ellipses', tint: '#2f80ed', href: '/chat' },
   { key: 'posts', label: 'Posts', icon: 'images', tint: '#e0455f' },

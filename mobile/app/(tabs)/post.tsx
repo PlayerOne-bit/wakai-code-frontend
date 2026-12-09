@@ -15,9 +15,10 @@ import CommentsModal from '../../components/Post/CommentsModal';
 import ProfileHeader from '../../components/Profile/ProfileHeader';
 import { useAuth } from '../../context/AuthContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useUpload } from '../../context/UploadContext';
 import { useOwnerProfile } from '../../hooks/useOwnerProfile';
+import * as WebBrowser from 'expo-web-browser';
 
 type Comment = {
   _id: string;
@@ -42,6 +43,21 @@ type SortOption = 'recent' | 'liked' | 'commented';
 
 type ListRow = { type: 'filter' } | ({ type: 'post' } & Post);
 
+// Opens the owner's donation page in an in-app browser sheet, styled to
+// match the app. Only https links ever reach here (checked server-side).
+async function openDonate(url?: string) {
+  if (!url || !url.startsWith('https://')) return;
+  try {
+    await WebBrowser.openBrowserAsync(url, {
+      toolbarColor: '#2b0a0a',
+      controlsColor: '#e0455f',
+      presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
+    });
+  } catch {
+    Alert.alert('Could not open link', 'Please try again later.');
+  }
+}
+
 export default function PostScreen() {
   const styles = useStyles();
   const { colors } = useTheme();
@@ -50,6 +66,7 @@ export default function PostScreen() {
   const [posts, setPosts] = useState<Post[]>([]);
   const [sortBy, setSortBy] = useState<SortOption>('recent');
   const [category, setCategory] = useState('All');
+  const [search, setSearch] = useState('');
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -61,6 +78,18 @@ export default function PostScreen() {
     const unsubscribe = onUploadComplete(() => fetchPosts());
     return unsubscribe;
   }, []);
+
+  // Back from a post's detail/edit screen: pick up likes, comments and edits.
+  const firstFocus = React.useRef(true);
+  useFocusEffect(
+    React.useCallback(() => {
+      if (firstFocus.current) {
+        firstFocus.current = false; // the effect above already loaded
+        return;
+      }
+      fetchPosts();
+    }, [])
+  );
 
   function fetchPosts() {
     return api.get('/api/posts')
@@ -109,8 +138,18 @@ export default function PostScreen() {
       setPosts(prev =>
         prev.map(p => (p._id === postId ? { ...p, comments: res.data.comments } : p))
       );
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      // e.g. "You're commenting too fast" or the length limit
+      Alert.alert('Comment not posted', err.response?.data?.error || 'Please try again.');
+    }
+  }
+
+  async function handleDeleteComment(postId: string, commentId: string) {
+    try {
+      const res = await api.delete(`/api/posts/${postId}/comments/${commentId}`);
+      setPosts(prev => prev.map(p => (p._id === postId ? { ...p, comments: res.data.comments } : p)));
+    } catch (err: any) {
+      Alert.alert('Could not delete', err.response?.data?.error || 'Please try again.');
     }
   }
   function handleDelete(postId: string) {
@@ -139,6 +178,12 @@ export default function PostScreen() {
     if (category !== 'All') {
       result = result.filter(p => p.category === category);
     }
+    const q = search.trim().toLowerCase();
+    if (q) {
+      result = result.filter(
+        p => p.title.toLowerCase().includes(q) || (p.description ?? '').toLowerCase().includes(q)
+      );
+    }
     result = [...result].sort((a, b) => {
       const aLikes = a.likes?.length ?? 0;
       const bLikes = b.likes?.length ?? 0;
@@ -150,7 +195,7 @@ export default function PostScreen() {
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
     return result;
-  }, [posts, sortBy, category]);
+  }, [posts, sortBy, category, search]);
 
   const listData: ListRow[] = useMemo(
     () => [{ type: 'filter' }, ...filteredPosts.map(p => ({ type: 'post' as const, ...p }))],
@@ -184,7 +229,7 @@ const activePost = posts.find(p => p._id === activePostId);
               profile={profile}
               editable={!!isOwner}
               uploading={uploading}
-              onDonate={() => {}}
+              onDonate={() => openDonate(profile?.donateUrl)}
               onMessage={() => router.push('/chat')}
               onEditProfile={() => router.push('/edit-profile')}
               onChangeCover={() => pickAndUpload('cover')}
@@ -199,6 +244,8 @@ const activePost = posts.find(p => p._id === activePostId);
                 setSortBy={setSortBy}
                 category={category}
                 setCategory={setCategory}
+                search={search}
+                setSearch={setSearch}
               />
             ) : (
               <Animated.View
@@ -210,6 +257,7 @@ const activePost = posts.find(p => p._id === activePostId);
                   onLikePress={() => handleLike(item._id)}
                   onCommentPress={() => setActivePostId(item._id)}
                   onDeletePress={isOwner ? () => handleDelete(item._id) : undefined}
+                  onOpen={() => router.push({ pathname: '/posts/[id]', params: { id: item._id } })}
                 />
               </Animated.View>
             )
@@ -231,7 +279,7 @@ const activePost = posts.find(p => p._id === activePostId);
                   <Ionicons name="images-outline" size={28} color={colors.accent} />
                 </View>
                 <Text style={styles.emptyTitle}>
-                  {category === 'All' ? 'No posts yet' : `No ${category} posts`}
+                  {search.trim() ? `No posts match "${search.trim()}"` : category === 'All' ? 'No posts yet' : `No ${category} posts`}
                 </Text>
                 <Text style={styles.emptyText}>
                   {isOwner ? 'Tap + to share your first piece of work.' : 'New work will show up here.'}
@@ -269,6 +317,8 @@ const activePost = posts.find(p => p._id === activePostId);
           onClose={() => setActivePostId(null)}
           comments={activePost?.comments ?? []}
           onSubmit={(text) => activePostId && handleAddComment(activePostId, text)}
+          canDelete={c => !!isOwner || c.authorId === user?.id}
+          onDelete={c => activePostId && handleDeleteComment(activePostId, c._id)}
         />
       </View>
     </SafeAreaView>

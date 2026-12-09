@@ -4,6 +4,7 @@ import { View, Text, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { interpolateColor, useAnimatedStyle, useDerivedValue, withTiming } from 'react-native-reanimated';
 import PressableScale from '../ui/PressableScale';
+import SearchField from '../ui/SearchField';
 import { radius } from '../../constants/theme';
 import { makeStyles, useTheme } from '../../context/ThemeContext';
 
@@ -22,6 +23,8 @@ type Props = {
   setSortBy: (s: SortOption) => void;
   category: string;
   setCategory: (c: string) => void;
+  search: string;
+  setSearch: (s: string) => void;
 };
 
 // Chip whose background crossfades between idle and active colors.
@@ -62,11 +65,12 @@ function Chip({
   );
 }
 
-export default function CategorySortBar({ sortBy, setSortBy, category, setCategory }: Props) {
+export default function CategorySortBar({ sortBy, setSortBy, category, setCategory, search, setSearch }: Props) {
   const styles = useStyles();
   const { colors } = useTheme();
   return (
     <View style={styles.container}>
+      <SearchField value={search} onChangeText={setSearch} placeholder="Search posts" style={styles.search} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
         {SORT_OPTIONS.map(o => (
           <Chip
@@ -102,6 +106,7 @@ const useStyles = makeStyles(colors => ({
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
+  search: { marginHorizontal: 12, marginTop: 4, marginBottom: 2 },
   chipRow: { paddingHorizontal: 12, paddingVertical: 4, gap: 8 },
   chip: {
     flexDirection: 'row',

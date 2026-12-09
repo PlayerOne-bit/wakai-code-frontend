@@ -1,6 +1,6 @@
 // components/Chat/ChatListItem.tsx
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, StyleProp, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { ZoomIn, ZoomOut } from 'react-native-reanimated';
 import PressableScale from '../ui/PressableScale';
@@ -16,6 +16,12 @@ type Props = {
   onLongPress?: () => void;
   onAccept?: () => void;
   onDecline?: () => void;
+  /** Extra row style (SwipeRow supplies the spacing itself). */
+  style?: StyleProp<ViewStyle>;
+  /** Client has the app open right now. */
+  online?: boolean;
+  /** Replaces the preview text (e.g. a search match). */
+  previewOverride?: string;
 };
 
 const AVATAR_COLORS = ['#7a1f1f', '#7a5af8', '#2f80ed', '#2fa36b', '#d97706', '#c92f4a'];
@@ -37,7 +43,7 @@ export function initials(name: string) {
     .toUpperCase();
 }
 
-export default function ChatListItem({ thread, onPress, onLongPress, onAccept, onDecline }: Props) {
+export default function ChatListItem({ thread, onPress, onLongPress, onAccept, onDecline, style, online, previewOverride }: Props) {
   const styles = useStyles();
   const { colors } = useTheme();
   const pending = thread.status === 'pending';
@@ -46,7 +52,7 @@ export default function ChatListItem({ thread, onPress, onLongPress, onAccept, o
 
   return (
     <PressableScale
-      style={[styles.row, archived && styles.rowArchived]}
+      style={[styles.row, archived && styles.rowArchived, style]}
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={350}
@@ -55,6 +61,9 @@ export default function ChatListItem({ thread, onPress, onLongPress, onAccept, o
       <View style={[styles.avatar, { backgroundColor: avatarColor(thread.clientName) }]}>
         <Text style={styles.avatarLetter}>{initials(thread.clientName)}</Text>
         {pending && <View style={styles.newDot} />}
+        {online && !pending && (
+          <Animated.View entering={ZoomIn.springify()} exiting={ZoomOut} style={[styles.onlineDot, { backgroundColor: colors.success }]} />
+        )}
       </View>
 
       <View style={styles.middle}>
@@ -65,7 +74,7 @@ export default function ChatListItem({ thread, onPress, onLongPress, onAccept, o
           style={[styles.preview, unread > 0 && styles.previewUnread]}
           numberOfLines={pending ? 2 : 1}
         >
-          {thread.lastMessage || 'No messages yet'}
+          {previewOverride ?? (thread.lastMessage || 'No messages yet')}
         </Text>
       </View>
 
@@ -136,6 +145,16 @@ const useStyles = makeStyles(colors => ({
     height: 12,
     borderRadius: 6,
     backgroundColor: colors.accent,
+    borderWidth: 2,
+    borderColor: colors.surface,
+  },
+  onlineDot: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 13,
+    height: 13,
+    borderRadius: 7,
     borderWidth: 2,
     borderColor: colors.surface,
   },
