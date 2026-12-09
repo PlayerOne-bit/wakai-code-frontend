@@ -15,9 +15,11 @@ import CommentsModal from '../../components/Post/CommentsModal';
 import ProfileHeader from '../../components/Profile/ProfileHeader';
 import { useAuth } from '../../context/AuthContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useUpload } from '../../context/UploadContext';
 import { useOwnerProfile } from '../../hooks/useOwnerProfile';
+import { MAX_CONTENT, centered, useResponsive } from '../../hooks/useResponsive';
+import * as WebBrowser from 'expo-web-browser';
 
 type Comment = {
   _id: string;
@@ -42,14 +44,34 @@ type SortOption = 'recent' | 'liked' | 'commented';
 
 type ListRow = { type: 'filter' } | ({ type: 'post' } & Post);
 
+// Opens the owner's donation page in an in-app browser sheet, styled to
+// match the app. Only https links ever reach here (checked server-side).
+async function openDonate(url?: string) {
+  if (!url || !url.startsWith('https://')) return;
+  try {
+    await WebBrowser.openBrowserAsync(url, {
+      toolbarColor: '#2b0a0a',
+      controlsColor: '#e0455f',
+      presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
+    });
+  } catch {
+    Alert.alert('Could not open link', 'Please try again later.');
+  }
+}
+
 export default function PostScreen() {
   const styles = useStyles();
   const { colors } = useTheme();
   const { user, isOwner } = useAuth();
+  const { columns, contentWidth } = useResponsive();
+  // Wide windows: posts in a grid; phones: one column with a sticky filter bar.
+  const grid = columns > 1;
+  const slotWidth = grid ? Math.floor(contentWidth / columns) : undefined;
   const { profile, uploading, pickAndUpload, reload: reloadProfile } = useOwnerProfile();
   const [posts, setPosts] = useState<Post[]>([]);
   const [sortBy, setSortBy] = useState<SortOption>('recent');
   const [category, setCategory] = useState('All');
+  const [search, setSearch] = useState('');
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -61,6 +83,18 @@ export default function PostScreen() {
     const unsubscribe = onUploadComplete(() => fetchPosts());
     return unsubscribe;
   }, []);
+
+  // Back from a post's detail/edit screen: pick up likes, comments and edits.
+  const firstFocus = React.useRef(true);
+  useFocusEffect(
+    React.useCallback(() => {
+      if (firstFocus.current) {
+        firstFocus.current = false; // the effect above already loaded
+        return;
+      }
+      fetchPosts();
+    }, [])
+  );
 
   function fetchPosts() {
     return api.get('/api/posts')
@@ -109,8 +143,18 @@ export default function PostScreen() {
       setPosts(prev =>
         prev.map(p => (p._id === postId ? { ...p, comments: res.data.comments } : p))
       );
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      // e.g. "You're commenting too fast" or the length limit
+      Alert.alert('Comment not posted', err.response?.data?.error || 'Please try again.');
+    }
+  }
+
+  async function handleDeleteComment(postId: string, commentId: string) {
+    try {
+      const res = await api.delete(`/api/posts/${postId}/comments/${commentId}`);
+      setPosts(prev => prev.map(p => (p._id === postId ? { ...p, comments: res.data.comments } : p)));
+    } catch (err: any) {
+      Alert.alert('Could not delete', err.response?.data?.error || 'Please try again.');
     }
   }
   function handleDelete(postId: string) {
@@ -139,6 +183,12 @@ export default function PostScreen() {
     if (category !== 'All') {
       result = result.filter(p => p.category === category);
     }
+    const q = search.trim().toLowerCase();
+    if (q) {
+      result = result.filter(
+        p => p.title.toLowerCase().includes(q) || (p.description ?? '').toLowerCase().includes(q)
+      );
+    }
     result = [...result].sort((a, b) => {
       const aLikes = a.likes?.length ?? 0;
       const bLikes = b.likes?.length ?? 0;
@@ -150,13 +200,36 @@ export default function PostScreen() {
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
     return result;
-  }, [posts, sortBy, category]);
+  }, [posts, sortBy, category, search]);
 
-  const listData: ListRow[] = useMemo(
-    () => [{ type: 'filter' }, ...filteredPosts.map(p => ({ type: 'post' as const, ...p }))],
-    [filteredPosts]
-  );
+  const listData: ListRow[] = useMemo(() => {
+    const rows = filteredPosts.map(p => ({ type: 'post' as const, ...p }));
+    return grid ? rows : [{ type: 'filter' as const }, ...rows];
+  }, [filteredPosts, grid]);
 const activePost = posts.find(p => p._id === activePostId);
+  const profileHeader = (
+    <ProfileHeader
+      profile={profile}
+      editable={!!isOwner}
+      uploading={uploading}
+      onDonate={() => openDonate(profile?.donateUrl)}
+      onMessage={() => router.push('/chat')}
+      onEditProfile={() => router.push('/edit-profile')}
+      onChangeCover={() => pickAndUpload('cover')}
+      onChangeAvatar={() => pickAndUpload('avatar')}
+    />
+  );
+  const filterBar = (
+    <CategorySortBar
+      sortBy={sortBy}
+      setSortBy={setSortBy}
+      category={category}
+      setCategory={setCategory}
+      search={search}
+      setSearch={setSearch}
+    />
+  );
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.container}>
@@ -173,36 +246,34 @@ const activePost = posts.find(p => p._id === activePostId);
           </Animated.View>
         )}
         <Animated.FlatList
+          // Changing the column count needs a fresh list.
+          key={`cols-${columns}`}
           data={listData}
+          numColumns={columns}
+          columnWrapperStyle={grid ? centered(MAX_CONTENT) : undefined}
           keyExtractor={item => (item.type === 'filter' ? 'filter-bar' : item._id)}
-          itemLayoutAnimation={LinearTransition.springify().damping(18)}
+          itemLayoutAnimation={grid ? undefined : LinearTransition.springify().damping(18)}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
           }
           ListHeaderComponent={
-            <ProfileHeader
-              profile={profile}
-              editable={!!isOwner}
-              uploading={uploading}
-              onDonate={() => {}}
-              onMessage={() => router.push('/chat')}
-              onEditProfile={() => router.push('/edit-profile')}
-              onChangeCover={() => pickAndUpload('cover')}
-              onChangeAvatar={() => pickAndUpload('avatar')}
-            />
+            grid ? (
+              <View>
+                {profileHeader}
+                <View style={centered(MAX_CONTENT)}>{filterBar}</View>
+              </View>
+            ) : (
+              profileHeader
+            )
           }
-          stickyHeaderIndices={[1]}
+          stickyHeaderIndices={grid ? undefined : [1]}
           renderItem={({ item, index }) =>
             item.type === 'filter' ? (
-              <CategorySortBar
-                sortBy={sortBy}
-                setSortBy={setSortBy}
-                category={category}
-                setCategory={setCategory}
-              />
+              filterBar
             ) : (
               <Animated.View
-                entering={FadeInDown.delay(staggerDelay(index - 1, 70, 5)).springify().damping(16)}
+                entering={FadeInDown.delay(staggerDelay(grid ? index : index - 1, 70, 5)).springify().damping(16)}
+                style={grid ? { width: slotWidth } : undefined}
               >
                 <PostCard
                   post={item}
@@ -210,13 +281,15 @@ const activePost = posts.find(p => p._id === activePostId);
                   onLikePress={() => handleLike(item._id)}
                   onCommentPress={() => setActivePostId(item._id)}
                   onDeletePress={isOwner ? () => handleDelete(item._id) : undefined}
+                  onOpen={() => router.push({ pathname: '/posts/[id]', params: { id: item._id } })}
+                  slotWidth={slotWidth}
                 />
               </Animated.View>
             )
           }
           ListFooterComponent={
             !loaded ? (
-              <View style={styles.skeletonWrap}>
+              <View style={[styles.skeletonWrap, grid && centered(MAX_CONTENT)]}>
                 {[0, 1].map(i => (
                   <View key={i} style={styles.skeletonCard}>
                     <Skeleton style={{ width: '60%', height: 16 }} />
@@ -231,7 +304,7 @@ const activePost = posts.find(p => p._id === activePostId);
                   <Ionicons name="images-outline" size={28} color={colors.accent} />
                 </View>
                 <Text style={styles.emptyTitle}>
-                  {category === 'All' ? 'No posts yet' : `No ${category} posts`}
+                  {search.trim() ? `No posts match "${search.trim()}"` : category === 'All' ? 'No posts yet' : `No ${category} posts`}
                 </Text>
                 <Text style={styles.emptyText}>
                   {isOwner ? 'Tap + to share your first piece of work.' : 'New work will show up here.'}
@@ -269,6 +342,8 @@ const activePost = posts.find(p => p._id === activePostId);
           onClose={() => setActivePostId(null)}
           comments={activePost?.comments ?? []}
           onSubmit={(text) => activePostId && handleAddComment(activePostId, text)}
+          canDelete={c => !!isOwner || c.authorId === user?.id}
+          onDelete={c => activePostId && handleDeleteComment(activePostId, c._id)}
         />
       </View>
     </SafeAreaView>

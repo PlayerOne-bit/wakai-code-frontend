@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, FlatList, Dimensions, Platform } from 'react-native';
+import { View, Text, FlatList, Platform, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import Animated, {
@@ -10,14 +10,13 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import MediaItem from './MediaItem';
+import DoubleTapHeart from '../ui/DoubleTapHeart';
 import PressableScale from '../ui/PressableScale';
 import { radius, shadow } from '../../constants/theme';
 import { makeStyles, useTheme } from '../../context/ThemeContext';
 
-const SCREEN_WIDTH = Dimensions.get('window').width;
 const CARD_MARGIN = 12;
 const CARD_PADDING = 14;
-const AVAILABLE_WIDTH = SCREEN_WIDTH - (CARD_MARGIN * 2) - (CARD_PADDING * 2);
 const MEDIA_HEIGHT = 240; // fixed height for the carousel — items letterbox/fit within it via contentFit/resizeMode
 
 type Comment = {
@@ -53,6 +52,10 @@ type Props = {
   onCommentPress: () => void;
   /** Omitted for viewers who can't delete (clients). */
   onDeletePress?: () => void;
+  /** Opens the full post. Inner buttons (like, comment, delete, media) keep their own taps. */
+  onOpen?: () => void;
+  /** Width of the slot the card sits in (grid column); defaults to the window width. */
+  slotWidth?: number;
 };
 
 // Pagination dot that stretches into a pill when active.
@@ -72,7 +75,11 @@ export default function PostCard({
   onLikePress,
   onCommentPress,
   onDeletePress,
+  onOpen,
+  slotWidth,
 }: Props) {
+  const { width: windowWidth } = useWindowDimensions();
+  const AVAILABLE_WIDTH = (slotWidth ?? windowWidth) - CARD_MARGIN * 2 - CARD_PADDING * 2;
   const styles = useStyles();
   const { colors } = useTheme();
   const likes = post.likes ?? [];
@@ -121,7 +128,7 @@ export default function PostCard({
   }
 
   return (
-    <View style={styles.card}>
+    <PressableScale style={styles.card} onPress={onOpen} disabled={!onOpen} scaleTo={0.985} accessibilityRole="button" accessibilityLabel={`Open ${post.title}`}>
       <View style={styles.topRow}>
         <View style={styles.categoryPill}>
           <Text style={styles.categoryText}>{post.category}</Text>
@@ -149,9 +156,17 @@ export default function PostCard({
             showsHorizontalScrollIndicator={false}
             onScroll={handleScroll}
             scrollEventThrottle={16}
-            renderItem={({ item }) => (
-              <MediaItem media={item} width={AVAILABLE_WIDTH} height={MEDIA_HEIGHT} />
-            )}
+            renderItem={({ item }) =>
+              // Videos keep their own player controls; images/files get
+              // double-tap-to-like (a single tap opens the post).
+              item.type === 'video' ? (
+                <MediaItem media={item} width={AVAILABLE_WIDTH} height={MEDIA_HEIGHT} />
+              ) : (
+                <DoubleTapHeart onDoubleTap={() => !liked && onLikePress()} onSingleTap={onOpen}>
+                  <MediaItem media={item} width={AVAILABLE_WIDTH} height={MEDIA_HEIGHT} />
+                </DoubleTapHeart>
+              )
+            }
           />
 
           {mediaItems.length > 1 && (
@@ -190,7 +205,7 @@ export default function PostCard({
         </View>
         <Text style={styles.date}>{formattedDate}</Text>
       </View>
-    </View>
+    </PressableScale>
   );
 }
 

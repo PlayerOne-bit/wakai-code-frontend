@@ -17,6 +17,7 @@ import { useSocket } from '../../context/SocketContext';
 import { makeStyles, useTheme } from '../../context/ThemeContext';
 import { gradients, radius, shadow, staggerDelay } from '../../constants/theme';
 import { InboxThread } from '../../types/chat';
+import { centered, useResponsive } from '../../hooks/useResponsive';
 
 type Owner = { id: string; name: string };
 type MeResponse = { thread: InboxThread | null; owner: Owner | null };
@@ -31,6 +32,7 @@ const MAX = 4000;
 
 export default function ClientChat() {
   const styles = useStyles();
+  const { isWide } = useResponsive();
   const { colors } = useTheme();
   const { socket } = useSocket();
 
@@ -146,7 +148,7 @@ export default function ClientChat() {
   // ---- active or waiting thread → conversation
   if (data.thread && (data.thread.status === 'pending' || data.thread.status === 'accepted')) {
     return (
-      <Animated.View key={data.thread._id} entering={FadeIn.duration(300)} style={{ flex: 1 }}>
+      <Animated.View key={data.thread._id} entering={FadeIn.duration(300)} style={[{ flex: 1 }, isWide && centered(860)]}>
         <ConversationView
           otherId={data.owner.id}
           name={data.owner.name}
@@ -166,7 +168,7 @@ export default function ClientChat() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <Animated.View exiting={FadeOut} style={{ flex: 1 }}>
-          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <ScrollView contentContainerStyle={[styles.content, isWide && centered(680)]} keyboardShouldPersistTaps="handled">
             <Animated.View entering={FadeInUp.duration(450)} style={styles.hero}>
               <View style={[styles.ownerAvatar, { backgroundColor: avatarColor(owner.name) }]}>
                 <Text style={styles.ownerInitials}>{initials(owner.name)}</Text>

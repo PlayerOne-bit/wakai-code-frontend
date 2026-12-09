@@ -158,12 +158,20 @@ export default function ProfileHeader({
             </PressableScale>
           ) : (
             <>
-              <PressableScale style={styles.donateButton} onPress={onDonate} haptic>
-                <Ionicons name="heart" size={16} color="#2b0a0a" />
-                <Text style={styles.donateButtonText}>Donate</Text>
-              </PressableScale>
-              <PressableScale style={styles.secondaryButton} haptic onPress={onMessage}>
-                <Text style={styles.secondaryButtonText}>Message</Text>
+              {profile?.donateUrl ? (
+                <PressableScale style={styles.donateButton} onPress={onDonate} haptic>
+                  <Ionicons name="heart" size={16} color="#2b0a0a" />
+                  <Text style={styles.donateButtonText}>Donate</Text>
+                </PressableScale>
+              ) : null}
+              {/* Message becomes the main button when there's no Donate */}
+              <PressableScale
+                style={profile?.donateUrl ? styles.secondaryButton : styles.donateButton}
+                haptic
+                onPress={onMessage}
+              >
+                {!profile?.donateUrl && <Ionicons name="chatbubble" size={15} color="#2b0a0a" />}
+                <Text style={profile?.donateUrl ? styles.secondaryButtonText : styles.donateButtonText}>Message</Text>
               </PressableScale>
             </>
           )}

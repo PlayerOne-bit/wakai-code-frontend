@@ -16,6 +16,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import api from '../../api/config';
 import ChatListItem from '../../components/Chat/ChatListItem';
+import SwipeRow from '../../components/ui/SwipeRow';
+import SearchField from '../../components/ui/SearchField';
+import ConversationView from '../../components/Chat/ConversationView';
+import { useResponsive } from '../../hooks/useResponsive';
 import ClientChat from '../../components/Chat/ClientChat';
 import PressableScale from '../../components/ui/PressableScale';
 import Skeleton from '../../components/ui/Skeleton';
@@ -55,6 +59,27 @@ function OwnerInbox() {
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>('requests');
   const [segmentWidth, setSegmentWidth] = useState(0);
+  // Wide windows: the open conversation shows beside the list.
+  const { isWide } = useResponsive();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  // Server matches for message text, tagged with the query they answer so a
+  // stale response never shows under a newer search.
+  const [hitsState, setHitsState] = useState<{ q: string; hits: Record<string, string> }>({ q: '', hits: {} });
+  const [online, setOnline] = useState<Record<string, boolean>>({});
+
+  // Message-text search runs on the server, debounced.
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) return;
+    const t = setTimeout(() => {
+      api
+        .get<{ clientId: string; snippet: string }[]>('/api/threads/search', { params: { q } })
+        .then(res => setHitsState({ q, hits: Object.fromEntries(res.data.map(h => [h.clientId, h.snippet])) }))
+        .catch(() => setHitsState({ q, hits: {} }));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [query]);
 
   const load = useCallback(async () => {
     try {
@@ -97,13 +122,27 @@ function OwnerInbox() {
       );
     };
 
+    const onPresence = (p: { userId: string; online: boolean }) =>
+      setOnline(prev => ({ ...prev, [p.userId]: p.online }));
+
     socket.on('thread_updated', onThread);
     socket.on('receive_message', onMessage);
+    socket.on('presence', onPresence);
     return () => {
       socket.off('thread_updated', onThread);
       socket.off('receive_message', onMessage);
+      socket.off('presence', onPresence);
     };
   }, [socket, user?.id]);
+
+  // Who's online right now, for everyone in the inbox.
+  const clientIdsKey = (threads ?? []).map(t => t.clientId).join(',');
+  useEffect(() => {
+    if (!socket || !connected || !clientIdsKey) return;
+    socket.emit('presence_query', { userIds: clientIdsKey.split(',') }, (r: { online: Record<string, boolean> }) =>
+      setOnline(r?.online ?? {})
+    );
+  }, [socket, connected, clientIdsKey]);
 
   async function onRefresh() {
     setRefreshing(true);
@@ -133,6 +172,12 @@ function OwnerInbox() {
   }
 
   function openThread(thread: InboxThread) {
+    if (isWide) {
+      setSelectedId(thread._id);
+      // Opening it marks it read on the server; reflect that right away.
+      setThreads(prev => prev?.map(t => (t._id === thread._id ? { ...t, unreadCount: 0 } : t)) ?? prev);
+      return;
+    }
     router.push({
       pathname: '/conversation/[id]',
       params: {
@@ -149,7 +194,15 @@ function OwnerInbox() {
   const unreadTotal = list
     .filter(t => t.status === 'accepted')
     .reduce((n, t) => n + (t.unreadCount ?? 0), 0);
-  const visibleThreads = list.filter(t => TAB_STATUSES[activeTab].includes(t.status));
+  const q = query.trim().toLowerCase();
+  const searching = q.length > 0;
+  const messageHits = hitsState.q === query.trim() ? hitsState.hits : {};
+  // Searching looks across every tab: name, latest message, or any message text.
+  const visibleThreads = searching
+    ? list.filter(
+        t => t.clientName.toLowerCase().includes(q) || t.lastMessage.toLowerCase().includes(q) || messageHits[t.clientId]
+      )
+    : list.filter(t => TAB_STATUSES[activeTab].includes(t.status));
   const tabIndex = TABS.indexOf(activeTab);
 
   const indicatorStyle = useAnimatedStyle(() => ({
@@ -163,7 +216,7 @@ function OwnerInbox() {
     ],
   }));
 
-  return (
+  const listView = (
     <SafeAreaView style={styles.container} edges={['top']}>
       <Animated.View entering={FadeIn.duration(400)} style={styles.header}>
         <View style={styles.headerRow}>
@@ -179,6 +232,14 @@ function OwnerInbox() {
         </Text>
       </Animated.View>
 
+      <SearchField
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Search names and messages"
+        style={styles.search}
+      />
+
+      {!searching && (
       <View
         style={styles.segment}
         onLayout={(e: LayoutChangeEvent) => setSegmentWidth((e.nativeEvent.layout.width - 8) / TABS.length)}
@@ -208,6 +269,7 @@ function OwnerInbox() {
           );
         })}
       </View>
+      )}
 
       {error ? (
         <Animated.View entering={FadeInDown} style={styles.errorBar}>
@@ -230,7 +292,7 @@ function OwnerInbox() {
         </View>
       ) : (
         <Animated.FlatList
-          key={activeTab}
+          key={searching ? 'search' : activeTab}
           data={visibleThreads}
           keyExtractor={item => item._id}
           contentContainerStyle={styles.listContent}
@@ -243,13 +305,31 @@ function OwnerInbox() {
               entering={FadeInDown.delay(staggerDelay(index, 70)).springify().damping(16)}
               exiting={FadeOutRight.duration(260)}
             >
-              <ChatListItem
-                thread={item}
-                onPress={() => openThread(item)}
-                onLongPress={() => openThreadMenu(item.clientName, item.status, action => act(item, action))}
-                onAccept={() => act(item, 'accept')}
-                onDecline={() => act(item, 'decline')}
-              />
+              {item.status === 'pending' ? (
+                // Swipe right to accept, left to decline.
+                <SwipeRow
+                  left={{ label: 'Accept', icon: 'checkmark', color: colors.success, onTrigger: () => act(item, 'accept') }}
+                  right={{ label: 'Decline', icon: 'close', color: colors.muted, onTrigger: () => act(item, 'decline') }}
+                >
+                  <ChatListItem
+                    thread={item}
+                    style={[{ marginBottom: 0 }, isWide && selectedId === item._id && styles.selectedRow]}
+                    onPress={() => openThread(item)}
+                    onLongPress={() => openThreadMenu(item.clientName, item.status, action => act(item, action))}
+                    onAccept={() => act(item, 'accept')}
+                    onDecline={() => act(item, 'decline')}
+                  />
+                </SwipeRow>
+              ) : (
+                <ChatListItem
+                  thread={item}
+                  style={isWide && selectedId === item._id ? styles.selectedRow : undefined}
+                  online={online[item.clientId]}
+                  previewOverride={searching && !item.lastMessage.toLowerCase().includes(q) ? messageHits[item.clientId] : undefined}
+                  onPress={() => openThread(item)}
+                  onLongPress={() => openThreadMenu(item.clientName, item.status, action => act(item, action))}
+                />
+              )}
             </Animated.View>
           )}
           ListEmptyComponent={
@@ -257,13 +337,46 @@ function OwnerInbox() {
               <View style={styles.emptyIcon}>
                 <Ionicons name={EMPTY[activeTab].icon} size={30} color={colors.accent} />
               </View>
-              <Text style={styles.emptyTitle}>{EMPTY[activeTab].title}</Text>
-              <Text style={styles.emptyText}>{EMPTY[activeTab].text}</Text>
+              <Text style={styles.emptyTitle}>{searching ? 'No matches' : EMPTY[activeTab].title}</Text>
+              <Text style={styles.emptyText}>
+                {searching ? `Nothing found for "${query.trim()}".` : EMPTY[activeTab].text}
+              </Text>
             </Animated.View>
           }
         />
       )}
     </SafeAreaView>
+  );
+
+  if (!isWide) return listView;
+
+  const selected = list.find(t => t._id === selectedId) ?? null;
+  return (
+    <View style={styles.split}>
+      <View style={styles.listPane}>{listView}</View>
+      <View style={styles.detailPane}>
+        {selected ? (
+          <ConversationView
+            key={selected._id}
+            otherId={selected.clientId}
+            name={selected.clientName}
+            threadId={selected._id}
+            status={selected.status}
+            isOwner
+            showBack={false}
+            edges={['top']}
+          />
+        ) : (
+          <Animated.View entering={FadeIn.duration(300)} style={styles.placeholder}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name="chatbubbles-outline" size={30} color={colors.accent} />
+            </View>
+            <Text style={styles.emptyTitle}>Select a conversation</Text>
+            <Text style={styles.emptyText}>Pick a request or chat on the left to open it here.</Text>
+          </Animated.View>
+        )}
+      </View>
+    </View>
   );
 }
 
@@ -280,6 +393,12 @@ const useStyles = makeStyles(colors => ({
   heading: { fontSize: 26, fontWeight: '800', color: colors.ink },
   liveDot: { width: 8, height: 8, borderRadius: 4, marginTop: 4 },
   subheading: { fontSize: 13, color: colors.muted, marginTop: 2 },
+  search: { marginHorizontal: 16, marginBottom: 10 },
+  split: { flex: 1, flexDirection: 'row', backgroundColor: colors.bg },
+  listPane: { width: 400, borderRightWidth: 1, borderRightColor: colors.border },
+  detailPane: { flex: 1 },
+  placeholder: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 },
+  selectedRow: { borderWidth: 2, borderColor: colors.accent },
   segment: {
     flexDirection: 'row',
     marginHorizontal: 16,

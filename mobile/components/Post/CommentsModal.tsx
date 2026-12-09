@@ -8,7 +8,9 @@ import {
   TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
-  } from 'react-native';
+    Pressable,
+  Alert,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import PressableScale from '../ui/PressableScale';
@@ -28,9 +30,12 @@ type Props = {
   onClose: () => void;
   comments: Comment[];
   onSubmit: (text: string) => void;
+  /** Long-press to delete: offered on your own comments, or all of them for the owner. */
+  canDelete?: (comment: Comment) => boolean;
+  onDelete?: (comment: Comment) => void;
 };
 
-export default function CommentsModal({ visible, onClose, comments, onSubmit }: Props) {
+export default function CommentsModal({ visible, onClose, comments, onSubmit, canDelete, onDelete }: Props) {
   const styles = useStyles();
   const { colors } = useTheme();
   const [text, setText] = useState('');
@@ -75,7 +80,17 @@ export default function CommentsModal({ visible, onClose, comments, onSubmit }: 
             renderItem={({ item, index }) => (
               <Animated.View
                 entering={FadeInDown.delay(staggerDelay(index, 40)).springify().damping(16)}
+              >
+              <Pressable
                 style={styles.commentRow}
+                disabled={!onDelete || !canDelete?.(item)}
+                delayLongPress={350}
+                onLongPress={() =>
+                  Alert.alert('Delete comment?', item.text.length > 80 ? `${item.text.slice(0, 80)}…` : item.text, [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Delete', style: 'destructive', onPress: () => onDelete?.(item) },
+                  ])
+                }
               >
                 <View style={styles.avatar}>
                   <Text style={styles.avatarLetter}>{item.authorName.charAt(0)}</Text>
@@ -84,6 +99,7 @@ export default function CommentsModal({ visible, onClose, comments, onSubmit }: 
                   <Text style={styles.commentAuthor}>{item.authorName}</Text>
                   <Text style={styles.commentText}>{item.text}</Text>
                 </View>
+              </Pressable>
               </Animated.View>
             )}
             ListEmptyComponent={
@@ -116,6 +132,10 @@ const useStyles = makeStyles(colors => ({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
   backdropTouchable: { flex: 1 },
   sheet: {
+    // Full width on phones; a centered card on wide screens.
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,

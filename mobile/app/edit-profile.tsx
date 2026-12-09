@@ -35,7 +35,19 @@ const BIO_MAX = 600;
 
 // Stats are edited as strings so a half-typed number doesn't jump around.
 type StatDraft = { key: string; label: string; value: string };
-type Draft = { displayName: string; bio: string; roles: string[]; stats: StatDraft[] };
+type Draft = { displayName: string; bio: string; roles: string[]; stats: StatDraft[]; donateUrl: string };
+
+// Accept "ko-fi.com/you" as well as the full address; the server re-checks.
+function normalizeDonateUrl(raw: string) {
+  const s = raw.trim();
+  if (!s) return '';
+  return /^[a-z][a-z0-9+.-]*:/i.test(s) ? s : `https://${s}`;
+}
+const DONATE_RE = /^https:\/\/([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?(\/\S*)?$/i;
+const donateUrlValid = (raw: string) => {
+  const s = normalizeDonateUrl(raw);
+  return s === '' || (DONATE_RE.test(s) && s.length <= 300);
+};
 
 let keySeq = 0;
 const newKey = () => `s${++keySeq}`;
@@ -46,6 +58,7 @@ function toDraft(p: PublicProfile): Draft {
     bio: p.bio,
     roles: [...p.roles],
     stats: p.stats.map(s => ({ key: newKey(), label: s.label, value: String(s.value) })),
+    donateUrl: p.donateUrl ?? '',
   };
 }
 
@@ -57,6 +70,7 @@ function toPayload(d: Draft) {
     stats: d.stats
       .filter(s => s.label.trim() && s.value.trim() !== '')
       .map(s => ({ label: s.label.trim(), value: Number(s.value) || 0 })),
+    donateUrl: normalizeDonateUrl(d.donateUrl),
   };
 }
 
@@ -129,6 +143,7 @@ export default function EditProfileScreen() {
   }
 
   const previewName = draft.displayName.trim() || original.username;
+  const donateOk = donateUrlValid(draft.donateUrl);
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -275,6 +290,27 @@ export default function EditProfileScreen() {
             )}
           </Animated.View>
 
+          <Animated.View entering={FadeInDown.delay(280).springify().damping(16)}>
+            <Text style={styles.label}>Donation link</Text>
+            <TextInput
+              style={[styles.input, !donateOk && { borderColor: colors.danger }]}
+              value={draft.donateUrl}
+              onChangeText={t => update({ donateUrl: t.slice(0, 300) })}
+              placeholder="https://ko-fi.com/you"
+              placeholderTextColor={colors.muted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+            />
+            <Text style={[styles.counter, { alignSelf: 'flex-start' }, !donateOk && { color: colors.danger }]}>
+              {donateOk
+                ? draft.donateUrl.trim()
+                  ? 'Visitors see a Donate button that opens this link.'
+                  : 'Ko-fi, PayPal.me, Buy Me a Coffee… Leave empty to hide the Donate button.'
+                : 'Use a web address like https://ko-fi.com/you'}
+            </Text>
+          </Animated.View>
+
           {error ? (
             <Animated.View entering={FadeIn} style={styles.errorRow}>
               <Ionicons name="alert-circle" size={16} color={colors.danger} />
@@ -285,9 +321,9 @@ export default function EditProfileScreen() {
           <Animated.View entering={FadeInDown.delay(300).springify().damping(16)}>
             <PressableScale
               onPress={save}
-              disabled={!dirty || saving}
+              disabled={!dirty || saving || !donateOk}
               haptic
-              style={[styles.saveShadow, !dirty && { opacity: 0.5 }]}
+              style={[styles.saveShadow, (!dirty || !donateOk) && { opacity: 0.5 }]}
             >
               <LinearGradient colors={gradients.accent} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.saveButton}>
                 {saving ? (

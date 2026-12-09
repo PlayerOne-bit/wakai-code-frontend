@@ -33,6 +33,7 @@ import type { AuthResponse } from '../lib/session';
 import PressableScale from '../components/ui/PressableScale';
 import CodeInput from '../components/ui/CodeInput';
 import { lightColors as colors, gradients, radius, shadow } from '../constants/theme';
+import { centered, useResponsive } from '../hooks/useResponsive';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -73,6 +74,7 @@ function Field({ icon, ...props }: TextInputProps & { icon: IconName }) {
 }
 
 export default function LoginScreen() {
+  const { isWide } = useResponsive();
   const { login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -230,7 +232,7 @@ export default function LoginScreen() {
   return (
     <LinearGradient colors={gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.flex}>
       <KeyboardAvoidingView
-        style={styles.container}
+        style={[styles.container, isWide && centered(460)]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <Animated.View entering={FadeIn.duration(700)} style={styles.brand}>

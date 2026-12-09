@@ -2,7 +2,7 @@
 import React, { useCallback, useState } from 'react';
 import { View, Text, Alert, Platform, RefreshControl, LayoutChangeEvent } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import Animated, {
@@ -18,6 +18,7 @@ import api from '../api/config';
 import PressableScale from '../components/ui/PressableScale';
 import Skeleton from '../components/ui/Skeleton';
 import ProjectSheet from '../components/Projects/ProjectSheet';
+import SwipeRow from '../components/ui/SwipeRow';
 import { makeStyles, useTheme } from '../context/ThemeContext';
 import { radius, shadow, staggerDelay } from '../constants/theme';
 import { Project, ProjectInput, ProjectStatus } from '../types/project';
@@ -48,7 +49,7 @@ function ProjectRow({
   const done = project.status === 'completed';
 
   return (
-    <PressableScale style={styles.row} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} scaleTo={0.98}>
+    <PressableScale style={[styles.row, { marginBottom: 0 }]} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} scaleTo={0.98}>
       <PressableScale
         onPress={onToggle}
         style={[styles.check, done && styles.checkDone]}
@@ -66,11 +67,14 @@ function ProjectRow({
         <Text style={[styles.rowTitle, done && styles.rowTitleDone]} numberOfLines={1}>
           {project.title}
         </Text>
-        <Text style={styles.rowMeta} numberOfLines={1}>
-          {[project.clientName, done && project.completedAt ? `done ${relativeTime(project.completedAt)}` : null]
-            .filter(Boolean)
-            .join(' · ') || 'No client'}
-        </Text>
+        <View style={styles.metaRow}>
+          {project.clientId ? <Ionicons name="link" size={12} color={colors.muted} /> : null}
+          <Text style={styles.rowMeta} numberOfLines={1}>
+            {[project.clientName, done && project.completedAt ? `done ${relativeTime(project.completedAt)}` : null]
+              .filter(Boolean)
+              .join(' · ') || 'No client'}
+          </Text>
+        </View>
       </View>
       <Text style={[styles.rowAmount, done && { color: colors.success }]}>{money(project.amount)}</Text>
     </PressableScale>
@@ -80,11 +84,20 @@ function ProjectRow({
 export default function ProjectsScreen() {
   const styles = useStyles();
   const { colors } = useTheme();
+  // Opened from a chat: ?clientId=…&clientName=…[&new=1]
+  const params = useLocalSearchParams<{ clientId?: string; clientName?: string; new?: string }>();
+  const [clientFilter, setClientFilter] = useState<{ id: string; name: string } | null>(
+    params.clientId ? { id: params.clientId, name: params.clientName ?? 'this client' } : null
+  );
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [clients, setClients] = useState<string[]>([]);
   const [tab, setTab] = useState<ProjectStatus>('active');
   const [segment, setSegment] = useState(0);
-  const [sheet, setSheet] = useState<{ open: boolean; project: Project | null }>({ open: false, project: null });
+  // "+ Project" from a chat opens the form straight away, client filled in.
+  const [sheet, setSheet] = useState<{ open: boolean; project: Project | null }>({
+    open: params.new === '1',
+    project: null,
+  });
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
 
@@ -110,7 +123,8 @@ export default function ProjectsScreen() {
     }, [load])
   );
 
-  const list = projects ?? [];
+  const all = projects ?? [];
+  const list = clientFilter ? all.filter(p => p.clientId === clientFilter.id) : all;
   const visible = list.filter(p => p.status === tab);
   const activeTotal = list.filter(p => p.status === 'active').reduce((n, p) => n + p.amount, 0);
   const earned = list.filter(p => p.status === 'completed').reduce((n, p) => n + p.amount, 0);
@@ -203,6 +217,17 @@ export default function ProjectsScreen() {
         </View>
       </Animated.View>
 
+      {clientFilter && (
+        <Animated.View entering={FadeIn.duration(200)} style={styles.filterRow}>
+          <PressableScale onPress={() => setClientFilter(null)} style={styles.filterChip} haptic scaleTo={0.94}>
+            <Ionicons name="person" size={13} color="#fff" />
+            <Text style={styles.filterText}>{clientFilter.name}</Text>
+            <Ionicons name="close" size={14} color="#fff" />
+          </PressableScale>
+          <Text style={styles.filterHint}>Showing only their projects</Text>
+        </Animated.View>
+      )}
+
       <View style={styles.segment} onLayout={(e: LayoutChangeEvent) => setSegment((e.nativeEvent.layout.width - 8) / 2)}>
         {segment > 0 && <Animated.View style={[styles.indicator, { width: segment }, indicator]} />}
         {(['active', 'completed'] as const).map(s => (
@@ -256,12 +281,21 @@ export default function ProjectsScreen() {
               entering={FadeInDown.delay(staggerDelay(index, 50)).springify().damping(16)}
               exiting={FadeOutLeft.duration(220)}
             >
-              <ProjectRow
-                project={item}
-                onPress={() => setSheet({ open: true, project: item })}
-                onToggle={() => toggle(item)}
-                onLongPress={() => confirmDelete(item)}
-              />
+              <SwipeRow
+                left={
+                  item.status === 'active'
+                    ? { label: 'Done', icon: 'checkmark-done', color: colors.success, onTrigger: () => toggle(item) }
+                    : { label: 'Reopen', icon: 'refresh', color: '#7a5af8', onTrigger: () => toggle(item) }
+                }
+                right={{ label: 'Delete', icon: 'trash', color: colors.danger, onTrigger: () => confirmDelete(item) }}
+              >
+                <ProjectRow
+                  project={item}
+                  onPress={() => setSheet({ open: true, project: item })}
+                  onToggle={() => toggle(item)}
+                  onLongPress={() => confirmDelete(item)}
+                />
+              </SwipeRow>
             </Animated.View>
           )}
           ListEmptyComponent={
@@ -278,7 +312,7 @@ export default function ProjectsScreen() {
             </Animated.View>
           }
           ListFooterComponent={
-            visible.length > 0 ? <Text style={styles.footerHint}>Tap to edit · long-press to delete</Text> : undefined
+            visible.length > 0 ? <Text style={styles.footerHint}>Swipe right to complete · swipe left to delete · tap to edit</Text> : undefined
           }
         />
       )}
@@ -287,6 +321,7 @@ export default function ProjectsScreen() {
         visible={sheet.open}
         project={sheet.project}
         clientSuggestions={clients}
+        presetClientName={clientFilter?.name}
         onClose={() => setSheet({ open: false, project: null })}
         onSave={save}
         onDelete={sheet.project ? () => confirmDelete(sheet.project!) : undefined}
@@ -384,7 +419,20 @@ const useStyles = makeStyles(colors => ({
   checkDone: { backgroundColor: colors.success, borderColor: colors.success },
   rowTitle: { fontSize: 15, fontWeight: '700', color: colors.ink },
   rowTitleDone: { color: colors.inkSoft },
-  rowMeta: { fontSize: 12, color: colors.muted, marginTop: 2 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  rowMeta: { fontSize: 12, color: colors.muted, flexShrink: 1 },
+  filterRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginBottom: 10 },
+  filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.accent,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+  },
+  filterText: { color: '#fff', fontWeight: '700', fontSize: 13 },
+  filterHint: { color: colors.muted, fontSize: 12 },
   rowAmount: { fontSize: 15, fontWeight: '800', color: colors.ink },
   empty: { alignItems: 'center', marginTop: 50, paddingHorizontal: 32 },
   emptyIcon: {

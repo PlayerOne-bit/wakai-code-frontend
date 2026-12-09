@@ -1,13 +1,17 @@
-import { Stack } from 'expo-router';
-import { View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { DarkTheme, DefaultTheme, ThemeProvider as NavThemeProvider } from '@react-navigation/native';
+// Expo Router 58 ships its own React Navigation copy — its theme must come from expo-router.
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavThemeProvider } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { UploadProvider } from '../context/UploadContext';
 import { SocketProvider } from '../context/SocketContext';
 import { ThemeProvider, useTheme } from '../context/ThemeContext';
 import PushManager from '../components/PushManager';
+import DesktopShell from '../components/DesktopShell';
+import { desktop } from '../lib/desktop';
+import { MAX_FORM, centered, useResponsive } from '../hooks/useResponsive';
 
 function LoadingScreen() {
   const { colors } = useTheme();
@@ -21,6 +25,10 @@ function LoadingScreen() {
 function RootNavigator() {
   const { user, isLoading } = useAuth();
   const { colors, isDark } = useTheme();
+  const { isWide } = useResponsive();
+  // Wide windows (desktop app, tablets): pushed screens center at a readable width.
+  const pageStyle = isWide ? { backgroundColor: colors.bg, ...centered(960) } : { backgroundColor: colors.bg };
+  const formStyle = isWide ? { backgroundColor: colors.bg, ...centered(MAX_FORM) } : { backgroundColor: colors.bg };
 
   // Navigation containers paint their own backgrounds during transitions;
   // matching them to the palette avoids white flashes in dark mode.
@@ -43,6 +51,9 @@ function RootNavigator() {
 
   return (
     <NavThemeProvider value={navTheme}>
+      {/* Paints behind centered screens on wide windows (web/desktop would
+          otherwise show the browser's default white around them). */}
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
       {/* Login sits on a dark gradient, so it always wants light status icons */}
       <StatusBar style={!user || isDark ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, animation: 'fade', contentStyle: { backgroundColor: colors.bg } }}>
@@ -53,13 +64,18 @@ function RootNavigator() {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen
             name="upload"
-            options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+            options={{ presentation: 'modal', animation: 'slide_from_bottom', contentStyle: formStyle }}
           />
-          <Stack.Screen name="conversation/[id]" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="projects" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="conversation/[id]" options={{ animation: 'slide_from_right', contentStyle: pageStyle }} />
+          <Stack.Screen name="projects" options={{ animation: 'slide_from_right', contentStyle: pageStyle }} />
+          <Stack.Screen name="posts/[id]" options={{ animation: 'slide_from_right', contentStyle: pageStyle }} />
+          <Stack.Screen
+            name="edit-post/[id]"
+            options={{ presentation: 'modal', animation: 'slide_from_bottom', contentStyle: formStyle }}
+          />
           <Stack.Screen
             name="edit-profile"
-            options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+            options={{ presentation: 'modal', animation: 'slide_from_bottom', contentStyle: formStyle }}
           />
         </Stack.Protected>
         <Stack.Protected guard={!user}>
@@ -67,13 +83,19 @@ function RootNavigator() {
         </Stack.Protected>
       </Stack>
       {/* After the Stack so notification taps navigate once routes are mounted */}
-      {user && <PushManager />}
+      {/* Phones only: expo-notifications' response hooks throw on web/desktop. */}
+      {user && Platform.OS !== 'web' && <PushManager />}
+      {/* Desktop app only: shortcuts, menu commands, notifications. */}
+      {user && desktop && <DesktopShell />}
+      </View>
     </NavThemeProvider>
   );
 }
 
 export default function RootLayout() {
   return (
+    // Required for swipe gestures (react-native-gesture-handler).
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
       <ThemeProvider>
         <AuthProvider>
@@ -85,5 +107,6 @@ export default function RootLayout() {
         </AuthProvider>
       </ThemeProvider>
     </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

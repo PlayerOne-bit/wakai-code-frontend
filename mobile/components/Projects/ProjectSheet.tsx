@@ -22,7 +22,10 @@ import { Project, ProjectInput, ProjectStatus } from '../../types/project';
 type Props = {
   visible: boolean;
   project: Project | null; // null = new
+  /** Usernames of people you've chatted with — picking one links the project to them. */
   clientSuggestions: string[];
+  /** Pre-fills the client for a new project (e.g. "+ Project" from a chat). */
+  presetClientName?: string;
   onClose: () => void;
   onSave: (input: ProjectInput) => Promise<void>;
   onDelete?: () => void;
@@ -37,11 +40,11 @@ export default function ProjectSheet(props: Props) {
   );
 }
 
-function SheetBody({ project, clientSuggestions, onClose, onSave, onDelete }: Props) {
+function SheetBody({ project, clientSuggestions, presetClientName, onClose, onSave, onDelete }: Props) {
   const styles = useStyles();
   const { colors } = useTheme();
   const [title, setTitle] = useState(project?.title ?? '');
-  const [clientName, setClientName] = useState(project?.clientName ?? '');
+  const [clientName, setClientName] = useState(project?.clientName ?? presetClientName ?? '');
   const [amount, setAmount] = useState(project ? String(project.amount) : '');
   const [status, setStatus] = useState<ProjectStatus>(project?.status ?? 'active');
   const [saving, setSaving] = useState(false);
@@ -52,9 +55,12 @@ function SheetBody({ project, clientSuggestions, onClose, onSave, onDelete }: Pr
     transform: [{ translateX: withSpring(status === 'active' ? 0 : toggleWidth, { damping: 18, stiffness: 220 }) }],
   }));
 
+  const typed = clientName.trim().toLowerCase();
   const suggestions = clientSuggestions
-    .filter(n => n.toLowerCase().includes(clientName.trim().toLowerCase()) && n !== clientName)
+    .filter(n => n.toLowerCase().includes(typed) && n.toLowerCase() !== typed)
     .slice(0, 6);
+  // The server links a project to a chat when the name is that client's username.
+  const linked = typed !== '' && clientSuggestions.some(n => n.toLowerCase() === typed);
 
   async function save() {
     if (!title.trim()) {
@@ -105,9 +111,15 @@ function SheetBody({ project, clientSuggestions, onClose, onSave, onDelete }: Pr
               style={styles.input}
               value={clientName}
               onChangeText={t => setClientName(t.slice(0, 60))}
-              placeholder="Optional"
+              placeholder="Optional — pick a chat client to link them"
               placeholderTextColor={colors.muted}
             />
+            {linked && (
+              <Animated.View entering={FadeIn.duration(150)} style={styles.linkedRow}>
+                <Ionicons name="link" size={13} color={colors.success} />
+                <Text style={[styles.linkedText, { color: colors.success }]}>Linked to your chat with {clientName.trim()}</Text>
+              </Animated.View>
+            )}
             {suggestions.length > 0 && (
               <Animated.View entering={FadeIn.duration(150)} style={styles.suggestions}>
                 {suggestions.map(n => (
@@ -182,6 +194,10 @@ function SheetBody({ project, clientSuggestions, onClose, onSave, onDelete }: Pr
 const useStyles = makeStyles(colors => ({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   sheet: {
+    // Full width on phones; a centered card on wide screens.
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
@@ -207,6 +223,8 @@ const useStyles = makeStyles(colors => ({
     color: colors.ink,
   },
   suggestions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+  linkedRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6 },
+  linkedText: { fontSize: 12, fontWeight: '600' },
   suggestion: {
     flexDirection: 'row',
     alignItems: 'center',
